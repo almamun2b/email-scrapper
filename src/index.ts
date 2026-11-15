@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import pLimit from 'p-limit';
 import type { LevelWithSilent } from 'pino';
 import { DEFAULT_REVALIDATE_DAYS, parseArgs, rawFlag, RETRY_FLAGS, retryOptions, skipReason, suffixFilter, USAGE } from './cli.js';
 import { ensureBrowser } from './browser.js';
@@ -40,6 +41,8 @@ async function main() {
   const retry = retryOpts.failed || retryOpts.rateLimited || retryOpts.budget || retryOpts.capped ? { ...retryOpts, ignoreRobotDisallow } : null;
   const summaryOnly = flags.has('summary-only'); // rebuild CSV + summary log from the cache, no scraping
   if (summaryOnly && retry) throw new Error(`--summary-only rebuilds outputs without crawling; it can't be used with --${RETRY_FLAGS.filter((f) => flags.has(f)).join(', --')}`);
+  const parallelFiles = flags.has('parallel-files'); // several lists scrape at once, sharing one --concurrency pool
+  if (parallelFiles && summaryOnly) throw new Error("--summary-only rebuilds outputs without crawling; it can't be used with --parallel-files");
   const includeInterrupted = flags.has('include-interrupted');
   if (includeInterrupted && !summaryOnly) throw new Error('--include-interrupted goes with --summary-only: it rebuilds the outputs of unfinished lists from their stored results');
   const newOnly = flags.has('new-only'); // keep the cache, scrape only the sites in the input that aren't in it
@@ -55,7 +58,7 @@ async function main() {
   if (legacy.length && !dryRun) migrate(store);
   const beginRun = (options: unknown) => { if (!dryRun) store.runs.append({ type: 'run.start', run: runId, pid: process.pid, argv: process.argv.slice(2), options, node: process.version }); };
   if (flags.has('unique')) {
-    const other = ['force', 'new-only', ...RETRY_FLAGS, 'summary-only', 'include-interrupted', 'quick', 'check-mx', 'revalidate', 'dry-run', 'ignore-robot-disallow'].filter((f) => flags.has(f));
+    const other = ['force', 'new-only', ...RETRY_FLAGS, 'summary-only', 'include-interrupted', 'quick', 'check-mx', 'revalidate', 'dry-run', 'ignore-robot-disallow', 'parallel-files'].filter((f) => flags.has(f));
     if (other.length) throw new Error(`--unique only combines existing outputs; it can't be used with --${other.join(', --')}`);
     beginRun({ filter });
     runUnique(store, fileArgs, filter);
@@ -106,6 +109,7 @@ async function main() {
   // The browser fallback needs Chromium; install it up front instead of failing every site that needs it.
   if (!dryRun && !summaryOnly && opts.browserPages > 0) await ensureBrowser();
   let failedFiles = 0;
+  const scrapeTargets: { file: string; layout: (typeof targets)[number]['layout'] }[] = [];
   // A list that isn't scraped this run still gets its filtered CSV, built from its cache.
   const skipOrFilter = async (f: string, layout: (typeof targets)[number]['layout'], why: string) => {
     if (!filter) { log.info({ input: path.relative(ROOT, f) }, why); return; }
@@ -136,15 +140,25 @@ async function main() {
       log.info({ input: path.relative(ROOT, f) }, previewFile(store, f, layout, retry, summaryOnly, newOnly, filter, includeInterrupted));
       continue;
     }
+    scrapeTargets.push({ file: f, layout });
+  }
+  // --parallel-files: every list scrapes at once and their sites share one pool, so the slow tail of one list
+  // fills the slots another list's sites could use. Everything else keeps its own per-list pool, one list at a time.
+  const parallel = parallelFiles && scrapeTargets.length > 1;
+  const shared = parallel ? pLimit(opts.concurrency) : undefined;
+  if (parallel) log.info({ files: scrapeTargets.length, concurrency: opts.concurrency }, `Scraping ${scrapeTargets.length} lists in parallel (--parallel-files); their sites share one ${opts.concurrency}-site pool`);
+  const scrapeOne = async ({ file: f, layout }: (typeof scrapeTargets)[number]) => {
     try {
-      await withLogContext({ file: layout.id }, () => processFile(store, f, layout, opts, retry, summaryOnly, newOnly, includeInterrupted));
+      await withLogContext({ file: layout.id }, () => processFile(store, f, layout, opts, retry, summaryOnly, newOnly, includeInterrupted, shared, parallel));
     } catch (err) {
       // One unreadable or broken file never stops the others.
       failedFiles++;
       if (err instanceof LockedError) log.error({ input: path.relative(ROOT, f), err }, `Skipping ${path.relative(IN_DIR, f)}: ${err.message}`);
       else log.error({ input: path.relative(ROOT, f), err }, `${path.relative(ROOT, f)} failed and was skipped; stack trace in logs/error-<date>.log`);
     }
-  }
+  };
+  if (shared) await Promise.all(scrapeTargets.map(scrapeOne));
+  else for (const t of scrapeTargets) await scrapeOne(t);
   if (dryRun) {
     for (const line of staleState(store, findInputs(IN_DIR))) log.info(line);
     log.info('Dry run: nothing was scraped or written');

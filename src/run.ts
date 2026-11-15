@@ -3,6 +3,7 @@ import path from 'node:path';
 import { parse } from 'csv-parse/sync';
 import { stringify } from 'csv-stringify/sync';
 import pLimit from 'p-limit';
+import type { LimitFunction } from 'p-limit';
 import { budgetRetry, planRetries, type RetryFlags } from './cache.js';
 import { CACHE_VERSION, mergeResults, resumeSite, scrapeSite, type CrawlOptions, type ResumeParts, type SiteResult } from './crawler.js';
 import type { Db } from './db/open.js';
@@ -232,7 +233,12 @@ function summarize(layout: FileLayout, sites: string[], done: Map<string, SiteRe
  * `retry` is set for a --retry-* run: only the sites it selects are crawled, the rest come from the stored results.
  * `newOnly` keeps the stored results of a finished run too, so only sites that aren't in them are crawled.
  */
-export async function processFile(db: Db, file: string, layout: FileLayout, opts: RunOptions, retry: RetryFlags | null, summaryOnly = false, newOnly = false, includeInterrupted = false): Promise<void> {
+/**
+ * `siteLimit` (--parallel-files) is the one site-concurrency pool shared by every list of the run; without it
+ * the list makes its own. `labelSites` prefixes the per-site progress lines with the list's id, so lines of
+ * several lists interleaving in one log stay readable.
+ */
+export async function processFile(db: Db, file: string, layout: FileLayout, opts: RunOptions, retry: RetryFlags | null, summaryOnly = false, newOnly = false, includeInterrupted = false, siteLimit?: LimitFunction, labelSites = false): Promise<void> {
   const startedAt = Date.now();
   const { group: cat, base: list, outFile } = layout;
   const rel = (f: string) => path.relative(ROOT, f);
@@ -298,7 +304,7 @@ export async function processFile(db: Db, file: string, layout: FileLayout, opts
     if (newOnly && !summaryOnly) log.info({ new: sites.filter((s) => !done.has(s)).length }, `${layout.id}: --new-only: ${sites.filter((s) => !done.has(s)).length} new site(s) to scrape, the stored ones are kept`);
 
     let n = sites.filter((s) => done.has(s)).length;
-    const limit = pLimit(opts.concurrency);
+    const limit = siteLimit ?? pLimit(opts.concurrency);
     await Promise.all(
       sites.map((site) =>
         limit(() => withLogContext({ site }, async () => {
@@ -320,7 +326,8 @@ export async function processFile(db: Db, file: string, layout: FileLayout, opts
           const ms = Date.now() - t0;
           const fields = { finalUrl: r.finalUrl, emails: r.emails.length, pages: r.pages, usedBrowser: r.usedBrowser, error: r.error, durationMs: ms };
           const resumed = from ? ` (resumed: +${r.emails.length - from.prev.emails.length} emails, +${r.pages - from.prev.pages} pages)` : '';
-          const msg = `[${n}/${sites.length}] ${baseHost(new URL(site).hostname)} — ${r.emails.length} emails, ${r.pages} pages${r.reused ? ` (${r.reused} reused)` : ''}${resumed}${r.usedBrowser ? ', browser' : ''}${r.rateLimited ? `, ${r.rateLimited} pages rate-limited` : ''}${r.budgetQueued ? `, ${r.budgetQueued} queued at time limit` : ''}${r.error ? `, ${r.error}` : ''} (${(ms / 1000).toFixed(0)}s)`;
+          const head = labelSites ? `[${layout.id} ${n}/${sites.length}]` : `[${n}/${sites.length}]`;
+          const msg = `${head} ${baseHost(new URL(site).hostname)} — ${r.emails.length} emails, ${r.pages} pages${r.reused ? ` (${r.reused} reused)` : ''}${resumed}${r.usedBrowser ? ', browser' : ''}${r.rateLimited ? `, ${r.rateLimited} pages rate-limited` : ''}${r.budgetQueued ? `, ${r.budgetQueued} queued at time limit` : ''}${r.error ? `, ${r.error}` : ''} (${(ms / 1000).toFixed(0)}s)`;
           if (r.error && !r.emails.length) log.warn(fields, msg);
           else log.info(fields, msg);
         })),

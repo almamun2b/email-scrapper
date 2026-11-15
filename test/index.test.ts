@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import pLimit from 'p-limit';
 import { parse } from 'csv-parse/sync';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +12,8 @@ import { Db } from '../src/db/open.js';
 import { BOOLEAN_FLAGS, DEFAULT_REVALIDATE_DAYS, INTEGER_FLAGS, NUMBER_FLAGS, OPTIONAL_NUMBER_FLAGS, parseArgs, rawFlag, retryOptions, skipReason, STRING_FLAGS, USAGE } from '../src/cli.js';
 import { setMxResolver, undeliverable } from '../src/mx.js';
 import type { SiteResult } from '../src/crawler.js';
+import { setHostConcurrency } from '../src/crawler.js';
+import { resetHostPacing } from '../src/http.js';
 import { readSites } from '../src/input.js';
 import { assignRows, recheckSite, safeCell, uniqueLabel, uniqueRows } from '../src/output.js';
 import { categoryOf, fileLayout, findInputs, findOutputs, groupOf } from '../src/paths.js';
@@ -54,6 +57,12 @@ test('parseArgs accepts --new-only and it takes no value', () => {
 test('parseArgs accepts --ignore-robot-disallow and it takes no value', () => {
   assert.ok(parseArgs(['--ignore-robot-disallow', 'x.csv']).flags.has('ignore-robot-disallow'));
   assert.throws(() => parseArgs(['--ignore-robot-disallow=1']), /takes no value/);
+});
+
+test('parseArgs accepts --parallel-files and it takes no value', () => {
+  assert.ok(parseArgs(['--parallel-files', 'x.csv', 'y.csv']).flags.has('parallel-files'));
+  assert.throws(() => parseArgs(['--parallel-files=2']), /takes no value/);
+  assert.match(USAGE, /--parallel-files/);
 });
 
 test('parseArgs rejects values on boolean flags, fractions on counts, unknown flags (L1)', () => {
@@ -592,6 +601,74 @@ test('every list shares the pages already scraped, in any category', async () =>
     assert.ok(stored);
     const first = fs.readFileSync(db.files.pages, 'utf8').split('\n').map((l) => l && JSON.parse(l)).find((l) => l.pageKey?.endsWith('/contact'));
     assert.deepEqual([first.cat, first.list, first.site, first.mode], ['clinics', 'one', s.url + '/a', 'http'], 'the page says who fetched it');
+  } finally {
+    db.close();
+    await s.close();
+  }
+});
+
+// ---------- --parallel-files: several lists scrape at once, sharing one site pool ----------
+
+const parallelOpts = { ...listOpts, concurrency: 4 };
+const writeList = (dir: string, name: string, sites: string[]) => {
+  const f = path.join(dir, `${name}.csv`);
+  fs.writeFileSync(f, `website\n${sites.join('\n')}\n`);
+  return f;
+};
+const hitAt = (s: { hits: string[]; times: number[] }, path: string) => s.times[s.hits.indexOf(path)];
+
+test('--parallel-files: two lists share one site pool, so a slot held by one list is used by the other', async () => {
+  setHostConcurrency(3);
+  resetHostPacing();
+  // One pool slot: A's slow site must finish before B's site starts. Per-list pools would crawl both at once.
+  const s = await startServer({
+    '/slow': { body: page('<a href="mailto:slow@acme.co.nz">mail</a>'), delayMs: 400 },
+    '/fast': page('<a href="mailto:fast@acme.co.nz">mail</a>'),
+  });
+  const dir = tmp();
+  const out = path.join(dir, 'results');
+  const db = new Db(out);
+  try {
+    const a = writeList(dir, 'slow-list', [`${s.url}/slow`]);
+    const b = writeList(dir, 'fast-list', [`${s.url}/fast`]);
+    const shared = pLimit(1);
+    await Promise.all([
+      processFile(db, a, fileLayout('clinics', 'slow-list', out), parallelOpts, null, false, false, false, shared, true),
+      processFile(db, b, fileLayout('clinics', 'fast-list', out), parallelOpts, null, false, false, false, shared, true),
+    ]);
+    const slowDone = hitAt(s, '/slow') + 400; // when the delayed answer was sent
+    assert.ok(hitAt(s, '/fast') >= slowDone - 20, 'B started only after A finished: the pool is shared across lists');
+    assert.deepEqual(rowsOf(fileLayout('clinics', 'slow-list', out).outFile), ['slow@acme.co.nz']);
+    assert.deepEqual(rowsOf(fileLayout('clinics', 'fast-list', out).outFile), ['fast@acme.co.nz']);
+  } finally {
+    db.close();
+    await s.close();
+  }
+});
+
+test('--parallel-files: a list is scraped while another list still waits on its slow site', async () => {
+  setHostConcurrency(3);
+  resetHostPacing();
+  const s = await startServer({
+    '/slow': { body: page('<a href="mailto:slow@acme.co.nz">mail</a>'), delayMs: 400 },
+    '/b1': page('<a href="mailto:b1@acme.co.nz">mail</a>'),
+    '/b2': page('<a href="mailto:b2@acme.co.nz">mail</a>'),
+  });
+  const dir = tmp();
+  const out = path.join(dir, 'results');
+  const db = new Db(out);
+  try {
+    const a = writeList(dir, 'slow-list', [`${s.url}/slow`]);
+    const b = writeList(dir, 'fast-list', [`${s.url}/b1`, `${s.url}/b2`]);
+    const shared = pLimit(4);
+    await Promise.all([
+      processFile(db, a, fileLayout('clinics', 'slow-list', out), parallelOpts, null, false, false, false, shared, true),
+      processFile(db, b, fileLayout('clinics', 'fast-list', out), parallelOpts, null, false, false, false, shared, true),
+    ]);
+    const slowDone = hitAt(s, '/slow') + 400;
+    assert.ok(Math.min(hitAt(s, '/b1'), hitAt(s, '/b2')) < slowDone, 'B ran while A was still waiting on its slow site');
+    const emails = rowsOf(fileLayout('clinics', 'fast-list', out).outFile).sort();
+    assert.deepEqual(emails, ['b1@acme.co.nz', 'b2@acme.co.nz']);
   } finally {
     db.close();
     await s.close();
