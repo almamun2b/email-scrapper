@@ -148,17 +148,21 @@ With no arguments, each category folder in `results/emails/` gets its own combin
 
 ### Filtering emails by domain ending
 
-`--include-suffix` and `--exclude-suffix` write an extra CSV that holds only the emails whose domain ends the way you ask. They filter the **outputs**, never the scrape: every email is still collected and cached, and the normal CSV always keeps the full list. Choose another filter later and nothing needs to be crawled again.
+`--include-generic`, `--include-suffix` and `--exclude-suffix` write an extra CSV that holds only the emails whose domain ends the way you ask. They filter the **outputs**, never the scrape: every email is still collected and cached, and the normal CSV always keeps the full list. Choose another filter later and nothing needs to be crawled again.
 
 ```bash
 npm run scrape -- --include-suffix=.com,.net,.au          # only emails ending .com, .net or .au (incl. .com.au)
 npm run scrape -- --exclude-suffix=.gov,.edu,.de          # everything except those endings
 npm run scrape -- '--exclude-suffix[.gov,.edu,.de]'       # the same, bracket form (quote it: shells treat [..] as a pattern)
 npm run scrape -- --include-suffix=.au --exclude-suffix=.gov.au   # .au emails, but not .gov.au
+npm run scrape -- --include-generic                       # only generic endings (.com, .org, .io, …), no country endings
+npm run scrape -- --include-generic --include-suffix=.au,.nz     # the same, plus .au and .nz
 ```
 
 - **Matching.** A suffix matches a domain that ends with it at a dot: `.au` matches `x.com.au` and `x.gov.au` but not `x.nau`; `.com` matches `x.com` and not `x.com.au`; `.gov` matches `x.gov` and not `x.gov.au` (write `.gov.au` for that). Case and the leading dot don't matter, an empty entry (`[.com,.net,]`) is ignored, and repeating a flag adds to the list. Domains are checked as written in the email, so `info@x.com` is a `.com` email whatever country its business is in.
-- **Both flags together:** an email is kept if it matches an include suffix (when any are given) and no exclude suffix.
+- **`--include-generic`** keeps the emails whose ending is not a country code: `.com`, `.org`, `.net`, `.info`, `.xyz`, … plus the country-code endings used like generic ones (`.io`, `.co`, `.ai`, `.me`, `.tv`, `.fm`, `.cc`, `.sh`). Every other country ending (`.au`, `.nz`, `.de`, …) is dropped; add `--include-suffix=<cc>` to keep one. An exclude suffix still wins: `--include-generic --exclude-suffix=.io` drops `.io`.
+- **Limits of `--include-generic`.** `.eu` and `.us` count as country endings. IDN country endings (`xn--…`, e.g. `.рф`) count as generic, because they can't be told apart from IDN generic ones. Other country endings used like generic ones (`.ly`, `.to`, `.gg`, `.nu`, `.ws`) are dropped unless you add them with `--include-suffix=`.
+- **The flags together:** an email is kept if it matches an include suffix or (with `--include-generic`) has a generic ending, and no exclude suffix.
 - **It works with every command.** The filter is applied after the scrape, from the stored results, so it combines with any run. A list that needs scraping is scraped first (with every email), then filtered. A list that already has an output isn't scraped again; only its filtered CSV is written from its cache (`--summary-only` rebuilds the normal CSV too). With `--unique` the filter applies to the combined list. `--dry-run` says which filtered file would be written.
 - **Where the files go.** Named after the filter, so different filters never overwrite each other (suffixes are sorted and joined with `-`, include and exclude with `_`):
 
@@ -166,6 +170,7 @@ npm run scrape -- --include-suffix=.au --exclude-suffix=.gov.au   # .au emails, 
 results/emails/car-dealers-au/ford.au.csv                                     the full list, unchanged
 results/emails/car-dealers-au/filtered/ford.au.include-suffix-au-com-net.csv  --include-suffix=.com,.net,.au
 results/emails/car-dealers-au/filtered/ford.au.exclude-suffix-de-edu-gov.csv  --exclude-suffix=.gov,.edu,.de
+results/emails/car-dealers-au/filtered/ford.au.include-generic.csv            --include-generic
 results/emails/car-dealers-au/unique/car-dealers-au.csv                       --unique, the full combined list
 results/emails/car-dealers-au/unique/car-dealers-au.exclude-suffix-de-edu-gov.csv    --unique with the filter
 ```
@@ -193,6 +198,7 @@ results/emails/car-dealers-au/unique/car-dealers-au.exclude-suffix-de-edu-gov.cs
 | `npm run scrape -- --unique` | Scrape nothing. Combine each category's outputs into `results/emails/<category>/unique/<category>.csv` with each email once. See [Unique emails across files](#unique-emails-across-files) |
 | `npm run scrape -- --unique websites/car-dealers-au/*.au.csv` | Same, for only the named files: writes `results/emails/car-dealers-au/unique/all.csv` |
 | `npm run scrape -- --include-suffix=.com,.au` / `--exclude-suffix=.gov,.edu` | Also write a CSV with only the emails whose domain ends with (or, for exclude, doesn't end with) those suffixes, in `emails/filtered/`. Works with any command, never changes the cache or the normal CSV. See [Filtering emails by domain ending](#filtering-emails-by-domain-ending) |
+| `npm run scrape -- --include-generic` | Also write a CSV with only the emails whose domain ending is generic (`.com`, `.org`, `.io`, …), country endings dropped; add `--include-suffix=.au,.nz` to keep specific countries too. See [Filtering emails by domain ending](#filtering-emails-by-domain-ending) |
 | `npm run scrape -- --unique --exclude-suffix=.gov` | The combined list, plus the filtered one in `emails/unique/` (`car-dealers-au.exclude-suffix-gov.csv`) |
 | `npm run scrape -- --budget=MIN` | Soft time budget per site in minutes (default 20). When it runs out the site stops, keeps what it found and saves the pages still queued for `--retry-budget-queued`; a continued run gets its budget from here too. See [Crawl options](#crawl-options-depth-and-limits) |
 | `npm run scrape -- --max-pages=N` | Cap the plain-HTTP page requests per site (`0` = unlimited, the default). A site that reaches the cap with pages still queued saves them for `--retry-capped` |

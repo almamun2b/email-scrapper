@@ -6,7 +6,7 @@ import path from 'node:path';
 import { parse } from 'csv-parse/sync';
 import { LIST_FLAGS, parseArgs, suffixFilter, USAGE } from '../src/cli.js';
 import { DEFAULT_OPTIONS, type SiteResult } from '../src/crawler.js';
-import { describeFilter, filterRows, filterTag, keepEmail, matchesSuffix, parseSuffixes } from '../src/filter.js';
+import { describeFilter, filterRows, filterTag, isGenericDomain, keepEmail, matchesSuffix, parseSuffixes } from '../src/filter.js';
 import { Db } from '../src/db/open.js';
 import { fileLayout } from '../src/paths.js';
 import { filterFile, filteredPath, previewFile, processFile, writeUnique } from '../src/run.js';
@@ -39,6 +39,14 @@ test('the country filters are not options', () => {
   assert.throws(() => parseArgs(['--include-country=.au']), /Unknown option/);
 });
 
+test('include-generic: a boolean flag that turns on the generic rule, combinable with the suffix flags', () => {
+  assert.deepEqual(suffixFilter(parseArgs(['--include-generic', 'x.csv'])), { include: [], exclude: [], generic: true });
+  assert.deepEqual(parseArgs(['--include-generic', 'x.csv']).files, ['x.csv']);
+  const both = suffixFilter(parseArgs(['--include-generic', '--include-suffix=.au', '--exclude-suffix[.gov.au]']))!;
+  assert.deepEqual(both, { include: ['au'], exclude: ['gov.au'], generic: true });
+  assert.equal(suffixFilter(parseArgs(['--force'])), null);
+});
+
 test('matchesSuffix works on whole labels: .au matches x.com.au, not x.nau; .gov does not match x.gov.au', () => {
   assert.ok(matchesSuffix('x.com.au', 'au'));
   assert.ok(matchesSuffix('au', 'au'));
@@ -57,10 +65,30 @@ test('keepEmail: include only, exclude only, both; generic .com addresses are pl
   assert.deepEqual(['a@x.com.au', 'a@x.gov.au', 'a@x.com'].filter((e) => keepEmail(e, both)), ['a@x.com.au']);
 });
 
+test('keepEmail with generic: .com/.org/.io/.co/.ai/.me stay, country endings go, include-suffix adds countries back', () => {
+  const gen = { include: [], exclude: [], generic: true };
+  assert.deepEqual(
+    ['a@x.com', 'a@x.org', 'a@y.io', 'a@z.co', 'a@q.ai', 'a@r.me', 'a@x.au', 'a@x.nz', 'a@x.de', 'a@x.com.au', 'a@x.co.uk'].filter((e) => keepEmail(e, gen)),
+    ['a@x.com', 'a@x.org', 'a@y.io', 'a@z.co', 'a@q.ai', 'a@r.me'],
+  );
+  const genAu = { include: ['au'], exclude: [], generic: true };
+  assert.deepEqual(['a@x.com.au', 'a@x.au', 'a@x.nz'].filter((e) => keepEmail(e, genAu)), ['a@x.com.au', 'a@x.au']);
+  const genIo = { include: [], exclude: ['io'], generic: true };
+  assert.deepEqual(['a@y.io', 'a@x.com', 'a@x.gov'].filter((e) => keepEmail(e, genIo)), ['a@x.com', 'a@x.gov']);
+});
+
+test('isGenericDomain: non-country endings and the generic-like ccTLDs are generic, other country endings are not', () => {
+  for (const d of ['x.com', 'x.org', 'x.gov', 'x.edu', 'x.cloud', 'x.london', 'x.blogspot.com', 'x.io', 'x.tv']) assert.ok(isGenericDomain(d), d);
+  for (const d of ['x.au', 'x.com.au', 'x.org.au', 'x.co.uk', 'x.co.nz', 'x.de', 'x.eu', 'x.us']) assert.ok(!isGenericDomain(d), d);
+});
+
 test('filterTag and describeFilter ignore order and duplicates', () => {
   assert.equal(filterTag({ include: ['net', 'com', 'com'], exclude: [] }), 'include-suffix-com-net');
   assert.equal(filterTag({ include: ['au'], exclude: ['gov.au', 'edu'] }), 'include-suffix-au_exclude-suffix-edu-gov.au');
   assert.equal(describeFilter({ include: ['nz', 'au'], exclude: ['gov.au'] }), 'include .au, .nz; exclude .gov.au');
+  assert.equal(filterTag({ include: [], exclude: [], generic: true }), 'include-generic');
+  assert.equal(filterTag({ include: ['au'], exclude: ['gov.au'], generic: true }), 'include-generic_include-suffix-au_exclude-suffix-gov.au');
+  assert.equal(describeFilter({ include: ['au'], exclude: [], generic: true }), 'include generic; include .au');
 });
 
 test('filterRows counts what it dropped per domain ending', () => {
@@ -119,6 +147,15 @@ test('filterFile writes only the filtered CSV from the stored results, leaving t
   assert.ok(out);
 });
 
+test('filterFile with --include-generic writes only the generic-ending emails', async () => {
+  const { input, layout, opts, db } = setup();
+  fs.mkdirSync(layout.emailsDir, { recursive: true });
+  const filter = { include: [], exclude: [], generic: true };
+  await filterFile(db, input, layout, { ...opts, filter });
+  assert.deepEqual(readCsv(filteredPath(layout, filter)), ['hi@b.com']);
+  db.close();
+});
+
 test('filterFile skips a list with no stored results or an interrupted scrape', async () => {
   const { input, layout, opts, db, who } = setup();
   const filter = { include: ['au'], exclude: [] };
@@ -149,6 +186,19 @@ test('writeUnique with a filter also writes unique/<label>.<tag>.csv', () => {
   const texts: string[] = [];
   db.runs.scan((e) => { if (e.type === 'unique.end') texts.push(String(e.text)); });
   assert.match(texts[0], /unique dealers filtered \(exclude \.de, \.gov\.au\)/);
+  db.close();
+});
+
+test('writeUnique with generic + include-suffix keeps generic and the chosen country only', () => {
+  const out = path.join(tmp(), 'results');
+  const a = fileLayout('dealers', 'a', out);
+  fs.mkdirSync(path.dirname(a.outFile), { recursive: true });
+  fs.writeFileSync(a.outFile, 'name,email,website,link\nA,a@x.com,https://x.com/,l\nB,b@x.com.au,https://x.com/,l\nC,c@x.de,https://x.com/,l\nD,d@x.nz,https://x.com/,l\n');
+  const target = path.join(a.uniqueDir, 'dealers.csv');
+  const filter = { include: ['au'], exclude: [], generic: true };
+  const db = new Db(out);
+  writeUnique(db, [{ id: 'a', file: a.outFile }], 'dealers', target, 'dealers', filter);
+  assert.deepEqual(readCsv(path.join(a.uniqueDir, 'dealers.include-generic_include-suffix-au.csv')), ['a@x.com', 'b@x.com.au']);
   db.close();
 });
 

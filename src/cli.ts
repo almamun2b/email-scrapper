@@ -1,6 +1,6 @@
 import { parseSuffixes, type SuffixFilter } from './filter.js';
 
-export const BOOLEAN_FLAGS = ['force', 'retry-failed', 'retry-rate-limited', 'retry-budget-queued', 'retry-capped', 'summary-only', 'include-interrupted', 'new-only', 'quick', 'unique', 'dry-run', 'check-mx', 'ignore-robot-disallow', 'parallel-files', 'help'];
+export const BOOLEAN_FLAGS = ['force', 'retry-failed', 'retry-rate-limited', 'retry-budget-queued', 'retry-capped', 'summary-only', 'include-interrupted', 'include-generic', 'new-only', 'quick', 'unique', 'dry-run', 'check-mx', 'ignore-robot-disallow', 'parallel-files', 'help'];
 export const INTEGER_FLAGS = ['max-pages', 'browser-pages', 'max-depth', 'concurrency', 'page-concurrency', 'host-concurrency'];
 export const NUMBER_FLAGS = ['budget']; // minutes, may be fractional
 export const OPTIONAL_NUMBER_FLAGS = ['revalidate']; // a flag that may carry a number (days): --x, --x=60 or --x 60
@@ -50,6 +50,8 @@ Outputs without crawling
   --check-mx                 drop emails whose domain can't receive mail (DNS lookups only)
 
 Filtering outputs (by the ending of the email's domain; scraping, the stored results and the normal CSV keep every email)
+  --include-generic          also write a CSV with only the emails whose domain ending is generic (.com, .org, .io …),
+                             no country endings; add --include-suffix=.au,.nz to keep specific countries too
   --include-suffix=.com,.au  also write a CSV with only the emails whose domain ends with one of these
   --exclude-suffix=.gov,.edu also write a CSV without the emails whose domain ends with one of these
                              (both together: included and not excluded; quote the [..] form: '--exclude-suffix[.gov,.de]')
@@ -141,11 +143,15 @@ export function retryOptions({ flags, values }: ParsedArgs): RetryOptions {
   return { failed: flags.has('retry-failed'), rateLimited: flags.has('retry-rate-limited'), budget: flags.has('retry-budget-queued'), capped: flags.has('retry-capped') };
 }
 
-/** The --include-suffix / --exclude-suffix filter of this run, or null when neither is given. */
-export function suffixFilter({ lists }: ParsedArgs): SuffixFilter | null {
+/** The --include-generic / --include-suffix / --exclude-suffix filter of this run, or null when none is given. */
+export function suffixFilter({ flags, lists }: ParsedArgs): SuffixFilter | null {
   const include = lists.get('include-suffix') ?? [];
   const exclude = lists.get('exclude-suffix') ?? [];
-  return include.length || exclude.length ? { include, exclude } : null;
+  const generic = flags.has('include-generic');
+  if (!generic && !include.length && !exclude.length) return null;
+  const filter: SuffixFilter = { include, exclude };
+  if (generic) filter.generic = true;
+  return filter;
 }
 
 /** The raw value of one string flag, read before full validation (so logging can start first). */

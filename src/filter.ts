@@ -5,9 +5,13 @@ import type { Row } from './output.js';
 export interface SuffixFilter {
   include: string[]; // keep only emails whose domain ends with one of these (empty = no restriction)
   exclude: string[]; // drop emails whose domain ends with one of these
+  generic?: boolean; // also keep emails whose domain ending is generic, not a country (--include-generic)
 }
 
 const SUFFIX = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;
+
+// Country-code TLDs that are used like generic ones (.io, .co, .ai …), so --include-generic keeps them.
+const GENERIC_CCTLDS = new Set(['io', 'co', 'ai', 'me', 'tv', 'fm', 'cc', 'sh']);
 
 /**
  * The suffixes in one flag value: comma-separated, case-insensitive, leading dot optional, empty entries ignored
@@ -31,23 +35,31 @@ export function matchesSuffix(domain: string, suffix: string): boolean {
 
 const domainOf = (email: string) => email.slice(email.lastIndexOf('@') + 1).trim().toLowerCase().replace(/\.$/, '');
 
-/** An email stays when it matches an include suffix (if any are given) and no exclude suffix. */
+/** The ending is generic when the TLD is not a country code; the used-like-generic ccTLDs above count too. */
+export function isGenericDomain(domain: string): boolean {
+  const suffix = getPublicSuffix(domain) ?? domain.slice(domain.lastIndexOf('.') + 1);
+  const tld = suffix.slice(suffix.lastIndexOf('.') + 1);
+  return !(/^[a-z]{2}$/.test(tld) && !GENERIC_CCTLDS.has(tld));
+}
+
+/** An email stays when it matches an include suffix or the generic rule (when given), and no exclude suffix. */
 export function keepEmail(email: string, f: SuffixFilter): boolean {
   const d = domainOf(email);
   if (f.exclude.some((s) => matchesSuffix(d, s))) return false;
-  return !f.include.length || f.include.some((s) => matchesSuffix(d, s));
+  if (!f.include.length && !f.generic) return true;
+  return f.include.some((s) => matchesSuffix(d, s)) || (f.generic === true && isGenericDomain(d));
 }
 
 /** Same filter in any order or spelling gives the same tag, so its output file is the same file. */
 export function filterTag(f: SuffixFilter): string {
   const part = (kind: string, list: string[]) => (list.length ? `${kind}-suffix-${[...new Set(list)].sort().join('-')}` : '');
-  return [part('include', f.include), part('exclude', f.exclude)].filter(Boolean).join('_');
+  return [f.generic ? 'include-generic' : '', part('include', f.include), part('exclude', f.exclude)].filter(Boolean).join('_');
 }
 
 /** For logs: `include .au, .nz; exclude .gov.au`. */
 export function describeFilter(f: SuffixFilter): string {
   const part = (kind: string, list: string[]) => (list.length ? `${kind} ${[...new Set(list)].sort().map((s) => `.${s}`).join(', ')}` : '');
-  return [part('include', f.include), part('exclude', f.exclude)].filter(Boolean).join('; ');
+  return [f.generic ? 'include generic' : '', part('include', f.include), part('exclude', f.exclude)].filter(Boolean).join('; ');
 }
 
 /** The rows that pass the filter, and how many were dropped per domain ending (`com.au` → 12), for the summary. */

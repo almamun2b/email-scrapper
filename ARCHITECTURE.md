@@ -117,7 +117,7 @@ interface FoundOnPage {
 
 `USAGE` is the `--help` text; a test checks that every flag is in it. `parseArgs()` splits argv into boolean flags, numeric options (`--x=N` or `--x N`) and file paths, and throws on anything invalid: unknown flags, a value on a boolean flag (`--force=false`), and fractions for count options (only `--budget` may be fractional, and it must be above 0). `--revalidate` is the one flag whose value is optional (`OPTIONAL_NUMBER_FLAGS`): a following argument is taken as its value only if it is a number, so `--revalidate websites/a.csv` still reads the file. `RunOptions` (in `run.ts`) starts from `DEFAULT_OPTIONS` (deep) or `QUICK_OPTIONS` (`--quick`), and explicit options override it. The options are printed at start and included in the summary's mode string.
 
-`--include-suffix` / `--exclude-suffix` are list flags (`LIST_FLAGS`): `--x=a,b`, `--x a,b` and `--x[a,b]` are read, repeats add up, and `parseSuffixes()` (in `filter.ts`) rejects anything that can't end a domain.
+`--include-suffix` / `--exclude-suffix` are list flags (`LIST_FLAGS`): `--x=a,b`, `--x a,b` and `--x[a,b]` are read, repeats add up, and `parseSuffixes()` (in `filter.ts`) rejects anything that can't end a domain. `--include-generic` is a plain boolean flag (not in `LIST_FLAGS`); `suffixFilter()` turns it into `SuffixFilter.generic`, and `isGenericDomain()` decides per email: the public suffix (`tldts`) must not end in a two-letter country code, except the ccTLDs used like generic ones (`GENERIC_CCTLDS`). It is OR-ed with the include suffixes; exclude suffixes still win.
 
 ### `src/input.ts`: input files
 
