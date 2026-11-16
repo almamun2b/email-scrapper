@@ -1,6 +1,6 @@
 import { parseSuffixes, type SuffixFilter } from './filter.js';
 
-export const BOOLEAN_FLAGS = ['force', 'retry-failed', 'retry-rate-limited', 'retry-budget-queued', 'retry-capped', 'summary-only', 'include-interrupted', 'new-only', 'quick', 'unique', 'dry-run', 'check-mx', 'ignore-robot-disallow', 'help'];
+export const BOOLEAN_FLAGS = ['force', 'retry-failed', 'retry-rate-limited', 'retry-budget-queued', 'retry-capped', 'summary-only', 'include-interrupted', 'new-only', 'quick', 'unique', 'dry-run', 'check-mx', 'ignore-robot-disallow', 'parallel-files', 'help'];
 export const INTEGER_FLAGS = ['max-pages', 'browser-pages', 'max-depth', 'concurrency', 'page-concurrency', 'host-concurrency'];
 export const NUMBER_FLAGS = ['budget']; // minutes, may be fractional
 export const OPTIONAL_NUMBER_FLAGS = ['revalidate']; // a flag that may carry a number (days): --x, --x=60 or --x 60
@@ -24,6 +24,8 @@ Crawl limits (defaults: deep crawl)
   --concurrency=N            sites in parallel (12)
   --page-concurrency=N       page requests in parallel within one site (3)
   --host-concurrency=N       requests in parallel to one server, across all sites (3)
+  --parallel-files           scrape several lists at once: their sites share one --concurrency pool,
+                             so the slow tail of one list no longer idles the slots of another
 
 Pages already scraped (kept in results/db/pages.jsonl for every category; a page is never requested twice)
   --revalidate[=DAYS]        ask again for stored pages older than DAYS days (30); with no number, for every stored page once

@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "shell|exec_command|local_shell|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "grep -qE 'git[[:space:]]+config[^;&|]*user\\.|git[[:space:]]+config[[:space:]]+--global|git[[:space:]]+commit[^;&|]*--author|(^|[[:space:];&|(\")])rm[[:space:]][^;&|]*results/db' && exit 2 || exit 0",
+            "timeout": 5,
+            "statusMessage": "Guarding git identity and results/db rules"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|apply_patch|multiedit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "grep -qE '(\"file_path\"|filePath|\"path\")[[:space:]]*:[[:space:]]*\"[^\"]*results/db/|File:[^\"]{0,300}results/db/' && exit 2 || exit 0",
+            "timeout": 5,
+            "statusMessage": "Guarding results/db/ (owner data)"
+          }
+        ]
+      }
+    ]
+  }
+}

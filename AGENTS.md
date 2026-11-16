@@ -14,6 +14,7 @@ Standard procedure:
    nohup npm run scrape -- websites/<category>/<file>.csv > <scratch>/run.log 2>&1 &
    ```
    Plain `npm run scrape` processes every input file that has no output yet.
+   With `--parallel-files` several lists scrape at once, sharing one `--concurrency` pool (so a list down to its last slow site doesn't idle the slots another list's sites could fill); its progress lines are prefixed with the list's name, `[dealers/au n/N] host — …`.
 3. Watch progress in the log. Each site prints `[n/N] host — X emails, Y pages …`. The run for a file ends with a `=>` line and the summary block.
 4. If the run says a file is "in use by another run", another scrape holds `results/db/locks/<category>.<file>.lock` (or `pages.lock`: only one scrape runs at a time). Don't delete the lock; find and wait for that PID.
 5. Report per-file totals from the summary: websites with emails, websites with no emails, failed websites grouped by reason and detail (`unreachable=12 (dns=8, http-403=4)`; `browser-error` means Chromium crashed on that site; `robots-unavailable` is a robots.txt server error, retried by `--retry-failed`), unique emails, the name breakdown. Mention noteworthy failures. Check `logs/error-<date>.log` (JSON lines, `npx pino-pretty < file` to read) and report any errors from the run (match its `runId`). For a site that failed for unclear reasons, re-run it alone with `--log-level=debug`.
@@ -52,6 +53,7 @@ Standard procedure:
 | Also write only the emails whose domain ends with / doesn't end with some suffixes (`results/emails/<category>/filtered/<name>.<filter>.csv`; with `--unique`, `unique/<label>.<filter>.csv`) | add `--include-suffix=.com,.au` / `--exclude-suffix=.gov,.edu` (quote the `[..]` form) |
 | Verbose diagnostics in the root `logs/` | `npm run scrape -- websites/dealers/a.csv --log-level=debug` |
 | Lighter, faster crawl (150 pages, 10 min/site) | `npm run scrape -- --quick` |
+| Scrape several input lists at once (one shared `--concurrency` pool across them) | `npm run scrape -- --parallel-files [websites/<category>/a.csv b.csv]` |
 | Tune limits (any combination) | `--max-pages=N --browser-pages=N --max-depth=N --budget=MIN --concurrency=N --page-concurrency=N --host-concurrency=N` |
 
 Deep crawl is the default: no page cap (`--max-pages=0`), 60 browser pages, unlimited depth (`--max-depth=0`), 20 min per site. Use it for dealer, tourism and other large-site lists. Use `--quick` only when the owner wants speed over coverage. All flags are documented in README.md under "Crawl options".
