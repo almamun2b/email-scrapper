@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { consoleMessage } from '../src/logger.js';
+import { consoleMessage, retentionDays } from '../src/logger.js';
 
 test('console lines name the site and URL that the hidden fields hold', () => {
   assert.equal(
@@ -25,4 +25,11 @@ test('nothing is repeated that the message already says', () => {
 test('only the first line of an error is appended, and assertion noise is left out', () => {
   assert.equal(consoleMessage({ msg: 'failed', err: { message: 'browserType.launch: boom\n╔═══ banner ═══╗' } }), 'failed: browserType.launch: boom');
   assert.equal(consoleMessage({ msg: 'closed mid-response', err: { type: 'AssertionError', message: 'false == true' } }), 'closed mid-response');
+});
+
+test('LOG_RETENTION_DAYS: empty falls back to 30, 0 keeps the logs forever', () => {
+  assert.equal(retentionDays(undefined), 30);
+  assert.equal(retentionDays(''), 30);
+  assert.equal(retentionDays('0'), 0);
+  assert.equal(retentionDays('7'), 7);
 });

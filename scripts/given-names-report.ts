@@ -14,9 +14,9 @@ const min = Number(process.argv[2] ?? 1);
 const known = new Set(fs.readFileSync(path.join(ROOT, 'src', 'data', 'given-names.txt'), 'utf8').split('\n').filter(Boolean));
 
 const unknown = new Map<string, Set<string>>();
-const db = new Db(OUT_DIR, { readOnly: true });
-db.sites.scanRows((row) => {
-  for (const { email } of row.result?.emails ?? []) {
+const db = await Db.open(OUT_DIR, { readOnly: true });
+await db.sites.scan((row) => {
+  for (const { email } of row.result.emails) {
     const parts = email.split('@')[0].split(/[._-]+/).filter(Boolean);
     if (parts.length !== 2 || !parts.every((p) => /^[a-z']{3,12}$/.test(p))) continue;
     if (known.has(parts[0])) continue;
@@ -27,3 +27,4 @@ db.sites.scanRows((row) => {
 const rows = [...unknown].filter(([, s]) => s.size >= min).sort((a, b) => b[1].size - a[1].size);
 for (const [first, emails] of rows) console.log(`${first.padEnd(14)} ${String(emails.size).padStart(4)}  ${[...emails].slice(0, 3).join(', ')}`);
 console.log(`\n${rows.length} unknown first parts (min count ${min})`);
+await db.close();

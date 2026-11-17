@@ -8,3 +8,4 @@ __pycache__
 # local Foursquare OS Places cache (parquet, scripts/fsq-places.py extract)
 /data/
 
+src/generated/

@@ -1,104 +1,63 @@
-# The database (`results/db/`)
+# The database (`results/db/scraper.db`)
 
-Everything the scraper remembers lives in one folder. It is JSON lines today, shaped like tables so it can move to SQLite without changing the code that uses it: `Db` (`src/db/open.ts`) hands out three repositories, `PagesRepo`, `SitesRepo` and `RunsRepo`, and only those know about files.
+Everything the scraper remembers is one SQLite file, `results/db/scraper.db`, used through Prisma 7 (`prisma/schema.prisma`, generated client in `src/generated/prisma/`, better-sqlite3 driver adapter). Code never touches it directly: `Db` (`src/db/open.ts`) hands out repositories (`PagesRepo`, `SitesRepo`, `RunsRepo`) and a list lock; everything else asks them.
 
 ```
 results/
   db/
-    pages.jsonl         every page ever visited                         -> table  pages
-    pages.idx           hash index over pages.jsonl (derived)           -> the primary key of pages
-    sites.jsonl         each list's per-site results                    -> table  sites
-    sites.idx           snapshot of where each current row is (derived)
-    run-history.jsonl   run and list events, summaries                  -> tables runs, list_runs, outputs
-    manifest.json       schema version, ledger of imports
-    locks/              pages.lock, <category>.<list>.lock (PID files)
-  emails/<category>/<list>.csv, filtered/…, unique/…                    outputs, rebuilt from the database
+    scraper.db          the database (+ scraper.db-wal / -shm while a run has it open)
+    pages.jsonl ...     the old JSON-lines files (pages, sites, run-history, indexes): kept, only read by `npm run db:import`
+  emails/<category>/<list>.csv, filtered/…, unique/…      outputs, rebuilt from the database
+prisma/
+  schema.prisma         the tables below
+  migrations/           SQL migrations; applied automatically when a run opens the database
 ```
 
-Rules for everything in `db/`:
+## Rules
 
-- **Newest record wins.** Records are appended, one per line; for the same page, site or list the newest one counts and older ones are history. Only the scraper's own code ever changes a file that is already written, in two ways, and an agent or a person never edits these files by hand:
-  - a revalidated page that the server says is unchanged (304) gets its `fetchedAt` overwritten in place (see [Revalidation](#revalidation));
-  - `npm run db:upgrade` rewrites a file once, into the current field names, and drops records that a newer one replaced. It writes a new file beside the old one and swaps it in only when it is complete.
-- **One record per line**, `"version"` first, identifiers before the large body, so an index is built without parsing bodies. A line cut off by a crash fails to parse, is skipped, and the next writer starts on a fresh line.
-- **Field names have two versions.** `version` 2 (current) uses the readable names below. `version` 1 (written until 2026-11-07) used one-letter names. Both are read; new records are always version 2, and `npm run db:upgrade` converts the old lines (see [Version 1 names](#version-1-names)).
-- **Indexes are derived.** `pages.idx` and `sites.idx` may be deleted; the next open rebuilds them from the data (slow once, then incremental: only bytes written after the index are scanned).
-- Files are created readable by their owner only (they hold personal data).
+- **The file holds personal data**: created readable by its owner only. Never hand-edit, delete or truncate it; only the scraper's code changes it (and `prisma migrate` for schema changes, see below). Make a copy before trying anything risky: `sqlite3 results/db/scraper.db ".backup copy.db"` is safe while nothing is writing.
+- **Newest copy wins.** A page, and a site in a generation, is one row; writing it again replaces the row (a page is replaced only by a copy at least as new). Nothing piles up, so there is no compaction step.
+- **Many runs, one database.** SQLite serialises writers (WAL mode, a 15 s busy timeout), so several scraping runs can share it. What can't happen twice is one list being processed by two runs: `list_locks` stops that.
+- **Timestamps are epoch milliseconds** (the adapter's `unixepoch-ms` format), so they compare and index as plain integers.
+- **Connection settings** (`src/db/client.ts`): WAL, `synchronous=NORMAL`, `busy_timeout=15000`, `foreign_keys=ON`, 256 MB page cache, 1 GiB memory-mapped reads. A crash can lose the last moments of writes, never corrupt the file. `PRAGMA optimize` runs on close.
 
-## pages.jsonl → `pages`
+## Tables
 
-One fetched page. Primary key `(mode, pageKey)`; the record with the highest `fetchedAt` wins.
+| table | what | key / indexes |
+|---|---|---|
+| `categories`, `lists` | the category folders and the lists inside them (`websites/<category>/<list>.csv`) | `categories.name` unique; `lists (category_id, name)` unique |
+| `runs` | one scraper process: pid, argv, options, node, start/end | `id` = the run id (8 hex; `legacy` for imported history) |
+| `list_runs` | one processing of a list by a run: generation, mode, sites, resumed/fresh, start, **end (null = interrupted)**, status, counts, reasons, the human summary text | `(list_id, started_at)` |
+| `output_runs` | a filtered CSV (`filter`) or a combined unique list (`unique`) that was written, with its summary | `run_id` |
+| `pages` | every fetched page, once, whatever the category: url, title, emails (JSON), links (zstd JSON), etag / last-modified, `fetched_at`, `gone` (a known 404/410), who fetched it (`list_id`, `site`, `run_id`) | `(mode, page_key)` unique; `host`; `list_id` |
+| `site_results` | the result of one site in one generation of one list (the `SiteResult` fields as columns; `resume` is the saved crawl state, zstd JSON; `extra` keeps any field this version has no column for) | `(list_id, generation, site)` unique; `(list_id, generation)`; `error` |
+| `site_emails` | the emails of a site result, in their original order, with the page they were found on | `(site_result_id, position)`; `email` |
+| `list_locks` | which run is working on a list (pid, host, since) | `list_id` |
+| `import_sources` | progress of the import from the old JSON-lines files | `path` |
 
-| field | meaning |
-|---|---|
-| `version` | schema version (2) |
-| `pageKey` | page key: `pageKey(url)` (no scheme, no tracking params, no `www.`, no trailing slash) |
-| `mode` | `http` (plain fetch) or `browser` (Chromium). Never stand in for each other |
-| `fetchedAt` | when it was fetched or last revalidated (epoch ms, always 13 digits) |
-| `host` | the key's host, for per-site queries |
-| `cat`, `list`, `site`, `run` | who fetched this version: category, list, input website, run id. `cat` only (and `run: "legacy"`) for pages imported from the old layout |
-| `page` | the page: `{url, emails[], title?, links[], at, etag?, lastModified?}`; absent on a known 404/410, which has `"gone":1` instead. When a record is read, `page.at` is set from `fetchedAt` of the line head |
+Semantics worth knowing:
 
-SQLite later: `CREATE TABLE pages (mode, page_key, host, fetched_at, cat, list, site, run, gone, data JSON, PRIMARY KEY (mode, page_key))`, index on `host` and on `(cat, list)`. A page is fetched once for all categories.
+- **`pages`**: `mode` is `http` (plain fetch) or `browser` (Chromium); the two never stand in for each other. `page_key` is `pageKey(url)` from `src/urls.ts` (no scheme, tracking params, `www.`, trailing slash). A page older than `--revalidate` days (default 30) is asked about again with `If-None-Match` / `If-Modified-Since`: a **200** replaces the row, a **304** only updates `fetched_at`. `links` is a zstd-compressed JSON array (it is most of a page's bytes and is only ever read whole); the emails stay readable JSON.
+- **Writes are batched.** `PageWriter` collects a crawl's pages and writes them every 250 ms (or 500 pages) in one transaction of multi-row upserts; until then they are served from memory, so a crawl always sees its own writes. A crash loses at most that last quarter second of fetched pages (they are fetched again). Site results are written one transaction each and are durable when `append()` returns.
+- **Generations.** A fresh re-scrape of a finished list writes `generation + 1`; the earlier generation stays and can still be read. Within a generation the newest row of a site wins, and a retry that re-crawls a failed site first *drops* its row so an interrupted retry still redoes it.
+- **Interrupted lists.** A list is interrupted when its latest `list_runs` row has no `ended_at` (a run that died or hit an error never ended it); the next plain run resumes it in the same generation.
+- **Locks.** A lock is one row, taken with a single atomic insert; a row whose pid is gone (same host) is taken over with a compare-and-swap. A lock from another machine can't be checked, so it expires after 6 hours.
 
-### Revalidation
+## Changing the schema
 
-A stored page older than `--revalidate` days (default 30) is asked about again, with `If-None-Match` / `If-Modified-Since` when the server gave validators. There are two outcomes:
+1. Edit `prisma/schema.prisma`.
+2. `npm run db:migrate:dev -- --name <what>` creates `prisma/migrations/<timestamp>_<what>/migration.sql` and applies it to the database named by `DATABASE_URL` (default `file:./results/db/scraper.db`; use a scratch file while developing: `DATABASE_URL=file:/tmp/dev.db npm run db:migrate:dev -- --name x`). Commit the migration.
+3. `npm run db:generate` rebuilds the client (`npm install` does it too).
+4. Runs apply pending migrations themselves when they open the database (same ledger and checksums as `prisma migrate deploy`, no CLI needed at run time). A change that rebuilds a table (SQLite can't alter a column) needs the owner's go-ahead and a backup first.
 
-| server answer | what happens to the stored record |
-|---|---|
-| **200**, the page changed | The new content is appended as a new record and replaces the old one (the newest record wins). The old line is dead weight until `npm run db:upgrade` drops it. |
-| **304 Not Modified** | The content is the same, so nothing is copied. The same record stays and only its `fetchedAt` is overwritten in place with today's time (the 13 digits keep the line's length, so no offset moves), and the index entry is updated. If the line is not as expected the record is appended again instead, as for a 200. |
+`npm run db:studio` opens Prisma Studio on the database.
 
-`pages.idx` is an open-addressing hash table: 64-byte header (magic, version, slots, count, bytes of `pages.jsonl` covered) then 32-byte slots (hash, offset, at, length, flags). A lookup is two positional reads and checks the record's key, so a hash collision can't return the wrong page. It grows by rehashing into a new file and renaming.
+## Importing the old JSON-lines files
 
-## sites.jsonl → `sites`
+Before 2026-11 the same data lived in `pages.jsonl` (+ `pages.idx`), `sites.jsonl` and `run-history.jsonl`. `npm run db:import` reads them (it never changes them) and fills the SQLite database:
 
-The result of one site in one scrape of one list.
+- history first (one transaction), then site results (each row upserted in file order, drops applied), then the live page records (only the newest copy of each page, found through `pages.idx`);
+- progress is kept in `import_sources`, so an interrupted import carries on where it stopped, a second run is a no-op, and a run after more lines were appended imports only those;
+- run it with no scrape running. `npm run db:verify` then compares everything against the old files (`-- --every=50` samples the pages, `-- --skip=pages`).
 
-| field | meaning |
-|---|---|
-| `version` | schema version (2) |
-| `type` | `site`, or `drop` (removes the site from the list's current generation, so it is scraped again) |
-| `cat`, `list` | category and list (file name without `.csv`) |
-| `generation` | a fresh re-scrape of a finished list opens the next one; older generations stay but are ignored |
-| `run`, `writtenAt` | run id and write time (epoch ms) |
-| `site` | the input website (the key within the list) |
-| `result` | the `SiteResult` (`src/crawler.ts`), unchanged: emails, pages, `resume` state for the `--retry-*` flags, … |
-
-Current rows of a list = the last row per `site` in the list's highest `generation`, minus drops. SQLite later: `sites (cat, list, gen, site, run, written_at, result JSON, dropped)`, primary key `(cat, list, gen, site)` keeping the latest.
-
-## run-history.jsonl → `runs`, `list_runs`, `outputs`
-
-Events (`type`), each with `version`, `at` (epoch ms), `ts` (ISO), `run`:
-
-| `type` | fields |
-|---|---|
-| `run.start` | `pid`, `argv`, `options`, `node` |
-| `run.end` | `durationMs`, `failedFiles` |
-| `list.start` | `cat`, `list`, `generation`, `mode`, `sites`, `resumed`, `fresh` |
-| `list.end` | `cat`, `list`, `generation`, `status`, `mode`, `durationMs`, `csv`, `counts`, `reasons`, `text` (the human summary) |
-| `filter.end` | `cat`, `list`, `csv`, `emails`, `kept`, `text` |
-| `unique.end` | `cat` (null across categories), `label`, `csv`, `files`, `rowsRead`, `uniqueEmails`, `text` |
-
-**A list is interrupted when its latest `list.start` has no later `list.end`** (a run that died or hit an error never wrote it). The next plain run resumes it in the same generation. Entries imported from the old logs have `legacy: true` and the original text.
-
-## Version 1 names
-
-Lines written before 2026-11-07 use one-letter names. They are still read as they are; `npm run db:upgrade` renames them.
-
-| file | version 1 → version 2 |
-|---|---|
-| `pages.jsonl` | `v`→`version`, `k`→`pageKey`, `m`→`mode`, `a`→`fetchedAt`, `d`→`page` |
-| `sites.jsonl` | `v`→`version`, `t`→`type`, `g`→`generation`, `a`→`writtenAt`, `r`→`result` |
-| `run-history.jsonl` | `v`→`version`, `t`→`type`, `a`→`at`, `g`→`generation` |
-
-`npm run db:upgrade` (`-- --dry-run` only counts) needs no scrape running and about the size of `pages.jsonl` in free disk space. Per file it writes `<file>.upgrade`, then renames it over the original. `pages.jsonl` also loses the records a newer copy of the same page replaced and lines cut off by a crash; `sites.jsonl` and `run-history.jsonl` keep every row. The two `.idx` files are deleted because they pointed into the old files; the next run rebuilds them (slow once). A file that is already current is left alone. Keep a copy of `results/db/` first if the data matters: it is the only copy of what has been fetched.
-
-## manifest.json
-
-`{ schema, createdAt, migrations }`. `schema` is 2 once the files use the version 2 names. `migrations` is the ledger of files imported from the old per-category layout (`results/<category>/.cache`, `logs`, `emails`): one entry per source file with its size and counts. A source in the ledger is never imported again.
-
-## Moving to SQLite
-
-Implement the three repository classes over SQLite tables as above and have `Db` open them; the crawler (`PagesView`), `run.ts` and the scripts only use the repository methods. The JSONL files then become an import source, the way the old layout is one today (`src/db/migrate.ts`). SQLite also lifts the one-scrape-at-a-time limit (`locks/pages.lock`): its transactions serialise writers, so several runs can share one database.
+The old files can be removed by the owner once the verification has passed; nothing reads them afterwards.

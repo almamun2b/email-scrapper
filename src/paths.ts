@@ -13,26 +13,23 @@ export const EMAILS_NAME = 'emails';
 
 export interface DbFiles {
   dir: string;
-  pages: string; // every page ever visited (JSON lines; newest record wins)
-  pagesIndex: string; // its persistent hash index (derived)
-  sites: string; // every list's per-site results (JSON lines)
-  sitesIndex: string; // its index snapshot (derived)
-  runs: string; // run and list history: starts, ends, summaries
-  manifest: string; // schema version and the ledger of imports
-  locksDir: string;
+  sqlite: string; // the database: pages, site results, run history (SQLite, via Prisma)
+  // The JSON-lines files the database replaced; read only by the importer (npm run db:import).
+  pages: string;
+  pagesIndex: string;
+  sites: string;
+  runs: string;
 }
 
 export function dbFiles(outDir = OUT_DIR): DbFiles {
   const dir = path.join(outDir, DB_NAME);
   return {
     dir,
+    sqlite: path.join(dir, 'scraper.db'),
     pages: path.join(dir, 'pages.jsonl'),
     pagesIndex: path.join(dir, 'pages.idx'),
     sites: path.join(dir, 'sites.jsonl'),
-    sitesIndex: path.join(dir, 'sites.idx'),
     runs: path.join(dir, 'run-history.jsonl'),
-    manifest: path.join(dir, 'manifest.json'),
-    locksDir: path.join(dir, 'locks'),
   };
 }
 

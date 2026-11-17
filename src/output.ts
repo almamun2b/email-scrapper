@@ -75,20 +75,19 @@ let domainBusiness = new Map<string, string>();
 let domainBusinessLoaded = false;
 
 /** Reads the stored results once per process (`db`: results/db). Newest good name wins; a landing page's name belongs to its own domain. */
-export function loadDomainBusiness(db: Db, force = false): void {
+export async function loadDomainBusiness(db: Db, force = false): Promise<void> {
   if (domainBusinessLoaded && !force) return;
   domainBusinessLoaded = true;
   const map = new Map<string, string>();
-  db.sites.scanRows((row) => {
-    const r = row.result;
-    const b = r && tidyBusinessName(r.business ?? '');
-    if (!r || !b || HOSTLIKE.test(b)) return;
-    const start = url(row.site), end = url(r.finalUrl);
-    if (start && end && sectionPrefix(start, end)) return; // the name is of a section's page (a minister's page on a government site), not of the whole site
-    const input = regDomain(hostOf(row.site)), landing = regDomain(hostOf(r.finalUrl));
+  for (const row of await db.sites.businessNames()) {
+    const b = tidyBusinessName(row.business ?? '');
+    if (!b || HOSTLIKE.test(b)) continue;
+    const start = url(row.site), end = url(row.finalUrl);
+    if (start && end && sectionPrefix(start, end)) continue; // the name is of a section's page (a minister's page on a government site), not of the whole site
+    const input = regDomain(hostOf(row.site)), landing = regDomain(hostOf(row.finalUrl));
     map.set(landing, b);
     if (input !== landing && related(input, landing)) map.set(input, b);
-  });
+  }
   domainBusiness = map;
 }
 

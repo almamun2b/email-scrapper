@@ -20,9 +20,9 @@ const showAll = args.includes('--all');
 const only = args.filter((a) => !a.startsWith('--'));
 const SAMPLE = 25;
 
-// every list that has stored results (results/db/sites.jsonl); `id` is <group>/<base>
-const db = new Db(OUT_DIR, { readOnly: true });
-const files = db.sites.listSummaries()
+// every list that has stored results (results/db/scraper.db); `id` is <group>/<base>
+const db = await Db.open(OUT_DIR, { readOnly: true });
+const files = (await db.sites.listSummaries())
   .map((l) => ({ group: l.cat, base: l.list, generation: l.generation, id: `${l.cat}/${l.list}` }))
   .sort((a, b) => a.id.localeCompare(b.id))
   .filter((c) => !only.length || only.includes(c.id) || only.includes(c.base));
@@ -44,7 +44,7 @@ function oldCredit(sites: string[], done: Map<string, SiteResult>): Map<string, 
   return credit;
 }
 
-loadDomainBusiness(db);
+await loadDomainBusiness(db);
 let rows = 0;
 const dropped: string[] = [];
 const decoded: string[] = [];
@@ -55,7 +55,7 @@ const moved: string[] = [];
 const named: string[] = [];
 
 for (const { group, base, generation, id } of files) {
-  const done = db.sites.loadList(group, base, generation);
+  const done = await db.sites.loadList(group, base, generation);
   for (const r of done.values()) {
     const after = new Map(recheckSite(r).emails.map((e) => [e.email, e]));
     const used = new Set<string>();

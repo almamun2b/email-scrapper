@@ -1,400 +1,344 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import os from 'node:os';
-import path from 'node:path';
 import { test } from 'node:test';
 import type { SiteResult } from '../src/crawler.js';
-import { hashOf, HashIndex, type IndexEntry } from '../src/db/hash-index.js';
 import { Db } from '../src/db/open.js';
-import { NOT_MODIFIED, PagesRepo, type PageRecord, type Provenance } from '../src/db/pages-repo.js';
-import { RunsRepo } from '../src/db/runs-repo.js';
-import { SitesRepo } from '../src/db/sites-repo.js';
-import { LockedError } from '../src/db/lock.js';
+import { LockedError } from '../src/db/locks.js';
+import { applyMigrations, migrationNames, pendingMigrations } from '../src/db/migrations.js';
+import { NOT_MODIFIED, type PageRecord, type Provenance } from '../src/db/pages-repo.js';
+import { openTestDb } from './helpers/db.js';
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'db-'));
 const who: Provenance = { cat: 'pizza-au', list: 'shops.au', run: 'r1', site: 'https://a.com/' };
 const rec = (url: string, email: string, at = Date.now()): PageRecord => ({ url, emails: [{ email, name: null }], links: [], at });
-const always = () => true;
-const entry = (offset: number, at: number): IndexEntry => ({ offset, length: 10, at, gone: false });
-
-// ---------------------------------------------------------------- hash index
-
-test('hash index: set, get, newest wins, survives reopen', () => {
-  const file = path.join(tmp(), 'x.idx');
-  let ix = HashIndex.open(file);
-  assert.ok(ix.fresh);
-  const h = hashOf('http\0a.com/');
-  assert.equal(ix.set(h, entry(0, 100), always), 'added');
-  assert.equal(ix.set(h, entry(50, 200), always), 'updated');
-  assert.equal(ix.set(h, entry(99, 150), always), 'kept', 'an older record never replaces a newer one');
-  assert.deepEqual(ix.get(h, always), { offset: 50, length: 10, at: 200, gone: false });
-  ix.flush(1234);
-  ix.close();
-  ix = HashIndex.open(file);
-  assert.ok(!ix.fresh);
-  assert.equal(ix.indexedBytes, 1234);
-  assert.equal(ix.count, 1);
-  assert.equal(ix.get(h, always)?.offset, 50);
-  assert.equal(ix.get(hashOf('http\0b.com/'), always), undefined);
-  ix.close();
+const ref = (generation = 1, list = 'l') => ({ cat: 'c', list, generation, run: 'r' });
+const site = (s: string, n = 1, extra: Partial<SiteResult> = {}): SiteResult => ({
+  site: s, finalUrl: s, business: 'B', pages: 1, usedBrowser: false,
+  emails: Array.from({ length: n }, (_, i) => ({ email: `e${i}@x.com`, name: null, link: s })), ...extra,
 });
 
-test('hash index: grows past its first size and keeps every entry', () => {
-  const ix = HashIndex.open(path.join(tmp(), 'x.idx'), 10);
-  const n = 20_000; // far more than the 4096-slot start holds below the load limit
-  for (let i = 0; i < n; i++) ix.set(hashOf(`k${i}`), entry(i * 7, i), always);
-  assert.equal(ix.count, n);
-  for (const i of [0, 1, 4095, 4096, 12_345, n - 1]) assert.equal(ix.get(hashOf(`k${i}`), always)?.offset, i * 7, `entry ${i}`);
-  ix.close();
-});
+// ---------------------------------------------------------------- migrations
 
-test('hash index: ids with the same hash are told apart by the caller', () => {
-  const ix = HashIndex.open(path.join(tmp(), 'x.idx'));
-  const h = hashOf('same');
-  ix.set(h, entry(1, 1), (e) => e.offset === 1);
-  ix.set(h, entry(2, 1), (e) => e.offset === 2); // `same` says the first is another id: a second slot
-  assert.equal(ix.count, 2);
-  assert.equal(ix.get(h, (e) => e.offset === 1)?.offset, 1);
-  assert.equal(ix.get(h, (e) => e.offset === 2)?.offset, 2);
-  ix.close();
-});
-
-test('hash index: a damaged file is replaced by an empty one', () => {
-  const file = path.join(tmp(), 'x.idx');
-  fs.writeFileSync(file, 'not an index');
-  const ix = HashIndex.open(file);
-  assert.ok(ix.fresh);
-  ix.close();
+test('migrations: a new database gets every migration once, in the Prisma ledger', async () => {
+  const { db } = await openTestDb();
+  try {
+    assert.deepEqual(await pendingMigrations(db.prisma), []);
+    assert.deepEqual(await applyMigrations(db.prisma), [], 'applying again does nothing');
+    const rows = await db.prisma.$queryRawUnsafe<{ migration_name: string }[]>('SELECT migration_name FROM _prisma_migrations ORDER BY migration_name');
+    assert.deepEqual(rows.map((r) => r.migration_name), migrationNames());
+  } finally {
+    await db.close();
+  }
 });
 
 // ---------------------------------------------------------------- pages
 
-const pagesFiles = (dir: string) => ({ data: path.join(dir, 'pages.jsonl'), index: path.join(dir, 'pages.idx') });
-
-test('pages: stored pages are found again after reopening, without rebuilding the index', async () => {
-  const f = pagesFiles(tmp());
-  let repo = new PagesRepo(f);
-  const v = repo.view(who);
-  const r = await v.load('http', 'a.com/x', 0, async () => rec('https://a.com/x', 'x@a.com'));
+test('pages: stored pages are found again after reopening; modes are separate', async () => {
+  const { db, dir } = await openTestDb();
+  const r = await db.pagesFor(who).load('http', 'a.com/x', 0, async () => rec('https://a.com/x', 'x@a.com'));
   assert.equal(r && r !== 'gone' && r.reused, false);
-  repo.close();
-  const idxBefore = fs.statSync(f.index).mtimeMs;
-  repo = new PagesRepo(f);
-  assert.equal(repo.pages, 1);
-  assert.equal(repo.getRecord('http', 'a.com/x')?.emails[0].email, 'x@a.com');
-  assert.equal(repo.getRecord('browser', 'a.com/x'), undefined, 'modes are separate');
-  assert.equal(fs.statSync(f.index).mtimeMs, idxBefore, 'the index was reused, not rewritten');
-  repo.close();
+  await db.close();
+  const again = await Db.open(dir);
+  assert.equal(again.pages.pages, 1);
+  assert.equal((await again.pages.getRecord('http', 'a.com/x'))?.emails[0].email, 'x@a.com');
+  assert.equal(await again.pages.getRecord('browser', 'a.com/x'), undefined, 'modes are separate');
+  await again.close();
 });
 
-test('pages: a record carries its identifiers and who fetched it', async () => {
-  const f = pagesFiles(tmp());
-  const repo = new PagesRepo(f);
-  repo.view(who).put('browser', 'a.com/c?x=1', rec('https://www.a.com/c?x=1', 'c@a.com', 5), Infinity);
-  repo.view(who).markGone('http', 'a.com/missing', 6);
-  repo.close();
-  const lines = fs.readFileSync(f.data, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  assert.deepEqual({ ...lines[0], page: undefined }, { version: 2, pageKey: 'a.com/c?x=1', mode: 'browser', fetchedAt: 5, host: 'a.com', cat: 'pizza-au', list: 'shops.au', site: 'https://a.com/', run: 'r1', page: undefined });
-  assert.equal(lines[0].page.url, 'https://www.a.com/c?x=1');
-  assert.equal(lines[1].gone, 1);
-  assert.equal(fs.statSync(f.data).mode & 0o777, 0o600);
+test('pages: a page reads back exactly as stored (links, validators, title), and says who fetched it', async () => {
+  const { db } = await openTestDb();
+  const full: PageRecord = { url: 'https://a.com/p?x=1', emails: [{ email: 'a@a.com', name: 'A B', source: 'mailto', nameFrom: 'page' }], title: 'Contact', links: ['/a', '/b?c=1'], at: 1_700_000_000_123, etag: 'W/"1"', lastModified: 'Tue, 01 Jan 2030 00:00:00 GMT' };
+  await db.pagesFor(who).put('http', 'a.com/p?x=1', full);
+  await db.pages.flush();
+  const back = await db.pages.getRecord('http', 'a.com/p?x=1');
+  assert.deepEqual(back, full);
+  const row = await db.prisma.page.findFirstOrThrow({ include: { list: { include: { category: true } } } });
+  assert.deepEqual([row.host, row.site, row.runId, row.list?.name, row.list?.category.name], ['a.com', 'https://a.com/', 'r1', 'shops.au', 'pizza-au']);
+  assert.ok(row.links && row.links.length < JSON.stringify(full.links).length + 20, 'links are stored compressed');
+  await db.close();
 });
 
-test('pages: reopening indexes only what was written after the index (a crash before the last checkpoint)', () => {
-  const f = pagesFiles(tmp());
-  let repo = new PagesRepo(f);
-  repo.view(who).put('http', 'a.com/1', rec('u', 'a@a.com', 1));
-  repo.close();
-  // a record the index never heard of, as left by a run that died before closing
-  const extra = fs.readFileSync(f.data, 'utf8').split('\n')[0].replace('"pageKey":"a.com/1"', '"pageKey":"a.com/2"');
-  fs.appendFileSync(f.data, extra + '\n');
-  repo = new PagesRepo(f);
-  assert.equal(repo.pages, 2);
-  assert.ok(repo.getRecord('http', 'a.com/2'));
-  repo.close();
-});
-
-test('pages: a missing or corrupt index is rebuilt from the data', () => {
-  const f = pagesFiles(tmp());
-  let repo = new PagesRepo(f);
-  for (let i = 0; i < 50; i++) repo.view(who).put('http', `a.com/${i}`, rec('u', `e${i}@a.com`, i + 1));
-  repo.close();
-  fs.rmSync(f.index);
-  repo = new PagesRepo(f);
-  assert.equal(repo.pages, 50);
-  assert.equal(repo.getRecord('http', 'a.com/49')?.emails[0].email, 'e49@a.com');
-  repo.close();
-  fs.writeFileSync(f.index, Buffer.alloc(100));
-  repo = new PagesRepo(f);
-  assert.equal(repo.pages, 50);
-  repo.close();
-});
-
-test('pages: a record cut off by a crash is ignored and the next one starts on its own line', () => {
-  const f = pagesFiles(tmp());
-  const repo = new PagesRepo(f);
-  repo.view(who).put('http', 'a.com/1', rec('u', 'a@a.com', 1));
-  repo.close();
-  fs.appendFileSync(f.data, '{"v":1,"k":"a.com/2","m":"http","a":2,"host":"a.com","cat":null,"list":null,"site":null,"run":"r","d":{"url":"u","emai');
-  const again = new PagesRepo(f);
-  assert.equal(again.getRecord('http', 'a.com/2'), undefined, 'the truncated record does not read back');
-  again.view(who).put('http', 'a.com/3', rec('u', 'c@a.com', 3));
-  again.close();
-  const third = new PagesRepo(f);
-  assert.ok(third.getRecord('http', 'a.com/3'));
-  assert.ok(third.getRecord('http', 'a.com/1'));
-  third.close();
+test('pages: a page just stored is read back before it is flushed', async () => {
+  const { db } = await openTestDb();
+  const v = db.pagesFor(who);
+  await v.put('http', 'a.com/n', rec('u', 'n@a.com'));
+  assert.equal((await v.get('http', 'a.com/n'))?.emails[0].email, 'n@a.com');
+  v.markGone('http', 'a.com/g');
+  assert.equal(await v.load('http', 'a.com/g', 0, async () => { throw new Error('no'); }), 'gone');
+  await db.close();
 });
 
 test('pages: the newest copy wins, and a stale copy is handed to fetch for revalidation', async () => {
-  const f = pagesFiles(tmp());
-  const repo = new PagesRepo(f);
-  const v = repo.view(who);
-  v.put('http', 'a.com/p', { ...rec('u', 'old@a.com', 100), etag: 'E1' });
+  const { db } = await openTestDb();
+  const v = db.pagesFor(who);
+  await v.put('http', 'a.com/p', { ...rec('u', 'old@a.com', 100), etag: 'E1' });
   let seen: PageRecord | undefined;
   const r = await v.load('http', 'a.com/p', 200, async (stale) => { seen = stale; return { ...stale!, at: 300 }; });
   assert.equal(seen?.etag, 'E1');
   assert.equal(r && r !== 'gone' && r.reused, false);
-  assert.equal(repo.getRecord('http', 'a.com/p')?.at, 300);
+  assert.equal((await db.pages.getRecord('http', 'a.com/p'))?.at, 300);
   const reused = await v.load('http', 'a.com/p', 250, async () => { throw new Error('must not fetch'); });
   assert.ok(reused && reused !== 'gone' && reused.reused);
-  repo.close();
+  await db.close();
+});
+
+test('pages: a 200 replaces the stored record, in the database as well as in memory', async () => {
+  const { db, dir } = await openTestDb();
+  await db.pagesFor(who).put('http', 'a.com/p', rec('u', 'old@a.com', 1_700_000_000_000));
+  await db.pages.flush();
+  const r = await db.pagesFor(who).load('http', 'a.com/p', Date.now() + 1000, async () => rec('u', 'new@a.com', Date.now()));
+  assert.ok(r && r !== 'gone' && !r.reused);
+  await db.close();
+  const again = await Db.open(dir);
+  assert.equal((await again.pages.getRecord('http', 'a.com/p'))?.emails[0].email, 'new@a.com');
+  assert.equal(again.pages.pages, 1, 'one row per page: nothing piles up');
+  await again.close();
+});
+
+test('pages: a 304 keeps the stored record and only renews its time', async () => {
+  const { db, dir } = await openTestDb();
+  await db.pagesFor(who).put('http', 'a.com/p', { ...rec('u', 'keep@a.com', 1_700_000_000_000), etag: 'E' });
+  await db.pages.flush();
+  const before = await db.prisma.page.findFirstOrThrow();
+  const r = await db.pagesFor(who).load('http', 'a.com/p', Date.now() - 1000, async (stale) => (stale ? NOT_MODIFIED : null));
+  assert.ok(r && r !== 'gone' && !r.reused);
+  assert.ok(r.rec.at > 1_700_000_000_000);
+  await db.close();
+  const again = await Db.open(dir);
+  const after = await again.prisma.page.findFirstOrThrow();
+  assert.equal(after.id, before.id, 'the same row');
+  assert.ok(after.fetchedAt.getTime() > before.fetchedAt.getTime());
+  assert.equal((await again.pages.getRecord('http', 'a.com/p'))?.emails[0].email, 'keep@a.com');
+  await again.close();
 });
 
 test('pages: simultaneous loads of one page fetch it once; a 404 is remembered', async () => {
-  const repo = new PagesRepo(pagesFiles(tmp()));
-  const v = repo.view(who);
+  const { db } = await openTestDb();
+  const v = db.pagesFor(who);
   let calls = 0;
   const fetch = async () => { calls++; await new Promise((r) => setTimeout(r, 20)); return rec('u', 'x@a.com'); };
   const [a, b] = await Promise.all([v.load('http', 'a.com/s', 0, fetch), v.load('http', 'a.com/s', 0, fetch)]);
   assert.equal(calls, 1);
   assert.deepEqual([a, b].map((x) => x !== 'gone' && x?.reused).sort(), [false, true]);
   v.markGone('http', 'a.com/404');
+  await db.pages.flush();
   assert.equal(await v.load('http', 'a.com/404', 0, async () => { throw new Error('no'); }), 'gone');
-  repo.close();
+  await db.close();
 });
 
-test('pages: lookups stay fast with many pages (and the index finds each one)', () => {
-  const f = pagesFiles(tmp());
-  const repo = new PagesRepo(f);
-  const n = 30_000;
-  for (let i = 0; i < n; i++) repo.view(who).put('http', `h${i % 500}.com/page/${i}`, rec('u', `e${i}@x.com`, i + 1));
-  repo.close();
-  const t0 = Date.now();
-  const again = new PagesRepo(f);
-  assert.equal(again.pages, n);
-  for (let i = 0; i < 1000; i++) {
-    const k = (i * 29) % n;
-    assert.equal(again.getRecord('http', `h${k % 500}.com/page/${k}`)?.emails[0].email, `e${k}@x.com`);
-  }
-  assert.ok(Date.now() - t0 < 5000, `took ${Date.now() - t0} ms`);
-  again.close();
+test('pages: a put does not replace a copy at least as new as the cutoff', async () => {
+  const { db } = await openTestDb();
+  const v = db.pagesFor(who);
+  await v.put('http', 'a.com/l', rec('u', 'first@a.com', 500));
+  await v.put('http', 'a.com/l', rec('u', 'second@a.com', 600), 400); // the stored copy (500) is newer than the cutoff: stays
+  assert.equal((await v.get('http', 'a.com/l'))?.emails[0].email, 'first@a.com');
+  await v.put('http', 'a.com/l', rec('u', 'third@a.com', 700), 550);
+  assert.equal((await v.get('http', 'a.com/l'))?.emails[0].email, 'third@a.com');
+  await db.close();
 });
 
-test('pages: importing skips a page the store already has a copy of at least as new', () => {
-  const repo = new PagesRepo(pagesFiles(tmp()));
-  assert.equal(repo.importLine('http', 'a.com/i', 10, '{"v":1,"k":"a.com/i","m":"http","a":10,"host":"a.com","cat":"c","list":null,"site":null,"run":"legacy","d":{"url":"u","emails":[],"links":[],"at":10}}', false), true);
-  assert.equal(repo.importLine('http', 'a.com/i', 10, 'x', false), false, 'same age: skipped');
-  assert.equal(repo.importLine('http', 'a.com/i', 5, 'x', false), false, 'older: skipped');
-  assert.equal(repo.pages, 1);
-  repo.close();
+test('pages: many pages are written in batches and every one reads back', async () => {
+  const { db } = await openTestDb();
+  const v = db.pagesFor(who);
+  const n = 1500; // past the writer's flush threshold, so several batches
+  for (let i = 0; i < n; i++) await v.put('http', `a.com/p${i}`, rec(`https://a.com/p${i}`, `p${i}@a.com`, 1_700_000_000_000 + i));
+  await db.pages.flush();
+  assert.equal(await db.prisma.page.count(), n);
+  const got = await Promise.all([0, 1, 777, n - 1].map((i) => v.get('http', `a.com/p${i}`)));
+  assert.deepEqual(got.map((g) => g?.emails[0].email), ['p0@a.com', 'p1@a.com', 'p777@a.com', `p${n - 1}@a.com`]);
+  await db.close();
 });
 
 // ---------------------------------------------------------------- sites
 
-const site = (url: string, emails = 0, extra: Partial<SiteResult> = {}): SiteResult => ({
-  v: 3, site: url, finalUrl: url, business: 'b', pages: 1, usedBrowser: false,
-  emails: Array.from({ length: emails }, (_, i) => ({ email: `e${i}@x.com`, name: null, link: url })), ...extra,
-});
-const sitesFiles = (dir: string) => ({ data: path.join(dir, 'sites.jsonl'), index: path.join(dir, 'sites.idx') });
-const ref = (g = 1, list = 'l') => ({ cat: 'c', list, generation: g, run: 'r' });
-
-test('sites: the last row of a site wins and rows are found after reopening', () => {
-  const f = sitesFiles(tmp());
-  let repo = new SitesRepo(f);
-  repo.append(ref(), site('https://a.com/', 0, { error: 'unreachable' }));
-  repo.append(ref(), site('https://b.com/', 2));
-  repo.append(ref(), site('https://a.com/', 1)); // a retry's newer row
-  repo.append(ref(1, 'other'), site('https://z.com/'));
-  const loaded = repo.loadList('c', 'l');
+test('sites: the last row of a site wins and rows are found after reopening', async () => {
+  const { db, dir } = await openTestDb();
+  await db.sites.append(ref(), site('https://a.com/', 0, { error: 'unreachable' }));
+  await db.sites.append(ref(), site('https://b.com/', 2));
+  await db.sites.append(ref(), site('https://a.com/', 1)); // a retry's newer row
+  await db.sites.append(ref(1, 'other'), site('https://z.com/'));
+  const loaded = await db.sites.loadList('c', 'l');
   assert.deepEqual([...loaded.keys()].sort(), ['https://a.com/', 'https://b.com/']);
   assert.equal(loaded.get('https://a.com/')!.emails.length, 1);
-  repo.close();
-  repo = new SitesRepo(f);
-  assert.equal(repo.loadList('c', 'l').get('https://b.com/')!.emails.length, 2);
-  assert.equal(repo.loadList('c', 'other').size, 1);
-  repo.close();
+  assert.equal(loaded.get('https://a.com/')!.error, undefined, 'the retry row replaced the failed one entirely');
+  await db.close();
+  const again = await Db.open(dir);
+  assert.equal((await again.sites.loadList('c', 'l')).get('https://b.com/')!.emails.length, 2);
+  assert.equal((await again.sites.loadList('c', 'other')).size, 1);
+  await again.close();
 });
 
-test('sites: a drop removes a site until it is scraped again', () => {
-  const repo = new SitesRepo(sitesFiles(tmp()));
-  repo.append(ref(), site('https://a.com/', 0, { error: 'unreachable' }));
-  repo.append(ref(), site('https://b.com/', 1));
-  repo.drop(ref(), 'https://a.com/');
-  assert.deepEqual([...repo.loadList('c', 'l').keys()], ['https://b.com/']);
-  repo.append(ref(), site('https://a.com/', 3));
-  assert.equal(repo.loadList('c', 'l').get('https://a.com/')!.emails.length, 3);
-  repo.close();
+test('sites: a drop removes a site until it is scraped again', async () => {
+  const { db } = await openTestDb();
+  await db.sites.append(ref(), site('https://a.com/', 0, { error: 'unreachable' }));
+  await db.sites.append(ref(), site('https://b.com/', 1));
+  await db.sites.drop(ref(), 'https://a.com/');
+  assert.deepEqual([...(await db.sites.loadList('c', 'l')).keys()], ['https://b.com/']);
+  await db.sites.append(ref(), site('https://a.com/', 3));
+  assert.equal((await db.sites.loadList('c', 'l')).get('https://a.com/')!.emails.length, 3);
+  await db.close();
 });
 
-test('sites: a newer generation starts empty and the older one stays on disk', () => {
-  const f = sitesFiles(tmp());
-  const repo = new SitesRepo(f);
-  repo.append(ref(1), site('https://a.com/', 1));
-  assert.equal(repo.generation('c', 'l'), 1);
-  assert.equal(repo.loadList('c', 'l', 2).size, 0, 'generation 2 has no rows yet');
-  repo.append(ref(2), site('https://b.com/', 1));
-  assert.deepEqual([...repo.loadList('c', 'l').keys()], ['https://b.com/']);
-  assert.deepEqual([...repo.loadList('c', 'l', 1).keys()], ['https://a.com/'], 'the earlier generation can still be read');
-  assert.equal(fs.readFileSync(f.data, 'utf8').trim().split('\n').length, 2);
-  repo.close();
+test('sites: a newer generation starts empty and the older one stays readable', async () => {
+  const { db } = await openTestDb();
+  await db.sites.append(ref(1), site('https://a.com/', 1));
+  assert.equal(await db.sites.generation('c', 'l'), 1);
+  assert.equal((await db.sites.loadList('c', 'l', 2)).size, 0, 'generation 2 has no rows yet');
+  await db.sites.append(ref(2), site('https://b.com/', 1));
+  assert.deepEqual([...(await db.sites.loadList('c', 'l')).keys()], ['https://b.com/']);
+  assert.deepEqual([...(await db.sites.loadList('c', 'l', 1)).keys()], ['https://a.com/'], 'the earlier generation can still be read');
+  assert.deepEqual(await db.sites.listSummaries(), [{ cat: 'c', list: 'l', generation: 2, sites: 1 }]);
+  await db.close();
 });
 
-test('sites: a snapshot of the index speeds reopening, and rows written after it are still found', () => {
-  const f = sitesFiles(tmp());
-  let repo = new SitesRepo(f);
-  repo.append(ref(), site('https://a.com/', 1, { business: 'x'.repeat(5 << 20) })); // big enough to be worth a snapshot
-  repo.close();
-  assert.ok(fs.existsSync(f.index));
-  repo = new SitesRepo(f);
-  repo.append(ref(), site('https://b.com/', 1));
-  repo.close();
-  repo = new SitesRepo(f);
-  assert.deepEqual([...repo.loadList('c', 'l').keys()].sort(), ['https://a.com/', 'https://b.com/']);
-  repo.close();
+test('sites: a result reads back exactly as stored, including its saved crawl state and email order', async () => {
+  const { db } = await openTestDb();
+  const r: SiteResult = {
+    v: 3, site: 'https://a.com/', finalUrl: 'https://www.a.com/', business: 'A Co', pages: 40, reused: 5, usedBrowser: true, rateLimited: 2, budgetQueued: 7, capQueued: 3,
+    error: 'timeout', errorDetail: 'http-503',
+    emails: [
+      { email: 'z@a.com', name: 'Zed', source: 'mailto', nameFrom: 'page', link: 'https://a.com/z', pageTitle: 'Sales' },
+      { email: 'a@a.com', name: null, link: 'https://a.com/a' },
+    ],
+    resume: { queued: [['https://a.com/q', 2]], capped: true, limited: [['https://a.com/l', 1]], seen: ['a.com/x'], attempts: 33, browser: 'no-emails' },
+  };
+  await db.sites.append(ref(), r);
+  assert.deepEqual((await db.sites.loadList('c', 'l')).get('https://a.com/'), r);
+  const bare = site('https://b.com/', 0);
+  await db.sites.append(ref(), bare);
+  assert.deepEqual((await db.sites.loadList('c', 'l')).get('https://b.com/'), bare, 'absent optional fields stay absent');
+  await db.close();
 });
 
-test('sites: a record cut off by a crash is skipped and later rows still read', () => {
-  const f = sitesFiles(tmp());
-  let repo = new SitesRepo(f);
-  repo.append(ref(), site('https://a.com/', 1));
-  repo.close();
-  fs.appendFileSync(f.data, '{"v":1,"t":"site","cat":"c","list":"l","g":1,"run":"r","a":1,"site":"https://cut.com/","r":{"v":3,"si');
-  repo = new SitesRepo(f);
-  repo.append(ref(), site('https://b.com/', 1));
-  const loaded = repo.loadList('c', 'l');
-  assert.deepEqual([...loaded.keys()].sort(), ['https://a.com/', 'https://b.com/'], 'the cut-off record is not indexed');
-  repo.close();
+test('sites: fields this version has no column for are kept', async () => {
+  const { db } = await openTestDb();
+  const r = { ...site('https://a.com/'), futureField: { a: 1 } } as SiteResult;
+  await db.sites.append(ref(), r);
+  assert.deepEqual((await db.sites.loadList('c', 'l')).get('https://a.com/'), r);
+  await db.close();
 });
 
-// ---------------------------------------------------------------- run history
-
-test('runs: a list is interrupted until its latest start has an end', () => {
-  const file = path.join(tmp(), 'run-history.jsonl');
-  let runs = new RunsRepo(file);
-  assert.equal(runs.interrupted('c', 'l'), undefined);
-  runs.append({ type: 'list.start', run: 'r1', cat: 'c', list: 'l', generation: 1 });
-  assert.equal(runs.interrupted('c', 'l')?.generation, 1);
-  runs.close();
-  runs = new RunsRepo(file); // a later process sees it too
-  assert.equal(runs.interrupted('c', 'l')?.run, 'r1');
-  assert.deepEqual(runs.interruptedLists().map((x) => `${x.cat}/${x.list}`), ['c/l']);
-  runs.append({ type: 'list.end', run: 'r2', cat: 'c', list: 'l', generation: 1, status: 'finished' });
-  assert.equal(runs.interrupted('c', 'l'), undefined);
-  runs.append({ type: 'list.start', run: 'r3', cat: 'c', list: 'l', generation: 2 });
-  assert.equal(runs.interrupted('c', 'l')?.generation, 2);
-  assert.equal(runs.startedGeneration('c', 'l'), 2);
+test('sites: scan visits every stored result, and businessNames lists them oldest first', async () => {
+  const { db } = await openTestDb();
+  for (let i = 0; i < 7; i++) await db.sites.append(ref(1, `l${i % 2}`), site(`https://s${i}.com/`, i % 3, { business: `Biz ${i}` }));
   const seen: string[] = [];
-  runs.scan((e) => seen.push(e.type));
-  assert.deepEqual(seen, ['list.start', 'list.end', 'list.start']);
-  runs.close();
+  await db.sites.scan((row) => seen.push(`${row.cat}/${row.list}:${row.result.site}:${row.result.emails.length}`));
+  assert.equal(seen.length, 7);
+  assert.equal(seen[0], 'c/l0:https://s0.com/:0');
+  assert.deepEqual((await db.sites.businessNames()).map((r) => r.business), ['Biz 0', 'Biz 1', 'Biz 2', 'Biz 3', 'Biz 4', 'Biz 5', 'Biz 6']);
+  await db.close();
 });
 
-// ---------------------------------------------------------------- the whole database
+// ---------------------------------------------------------------- runs, lists, locks
 
-test('db: beginList resumes an interrupted list and opens a new generation for a re-scrape', () => {
-  const out = tmp();
-  const db = new Db(out);
-  const first = db.beginList({ cat: 'c', list: 'l', run: 'r1', mode: 'scrape', sites: 2, outputExists: false, keep: false });
+test('runs: a list is interrupted until its latest start has an end', async () => {
+  const { db, dir } = await openTestDb();
+  assert.equal(await db.runs.interrupted('c', 'l'), undefined);
+  await db.runs.append({ type: 'list.start', run: 'r1', cat: 'c', list: 'l', generation: 1 });
+  assert.equal((await db.runs.interrupted('c', 'l'))?.generation, 1);
+  await db.close();
+  const again = await Db.open(dir); // a later process sees it too
+  assert.equal((await again.runs.interrupted('c', 'l'))?.run, 'r1');
+  assert.deepEqual((await again.runs.interruptedLists()).map((x) => `${x.cat}/${x.list}`), ['c/l']);
+  await again.runs.append({ type: 'list.end', run: 'r2', cat: 'c', list: 'l', generation: 1, status: 'finished', text: 'summary' });
+  assert.equal(await again.runs.interrupted('c', 'l'), undefined);
+  await again.runs.append({ type: 'list.start', run: 'r3', cat: 'c', list: 'l', generation: 2 });
+  assert.equal((await again.runs.interrupted('c', 'l'))?.generation, 2);
+  assert.equal(await again.runs.startedGeneration('c', 'l'), 2);
+  await again.close();
+});
+
+test('runs: a run, its lists and its outputs are recorded', async () => {
+  const { db } = await openTestDb();
+  await db.runs.append({ type: 'run.start', run: 'r1', pid: 42, argv: ['--quick'], options: { a: 1 }, node: 'v24' });
+  await db.runs.append({ type: 'list.start', run: 'r1', cat: 'c', list: 'l', generation: 1, mode: 'scrape', sites: 3 });
+  await db.runs.append({ type: 'list.end', run: 'r1', cat: 'c', list: 'l', generation: 1, status: 'finished', mode: 'scrape', durationMs: 5, counts: { uniqueEmails: 2 }, csv: 'x.csv', text: 'the summary' });
+  await db.runs.append({ type: 'filter.end', run: 'r1', cat: 'c', list: 'l', csv: 'f.csv', emails: 2, kept: 1, text: 'filtered' });
+  await db.runs.append({ type: 'unique.end', run: 'r1', cat: null, label: 'all', csv: 'u.csv', files: 2, uniqueEmails: 5, text: 'combined' });
+  await db.runs.append({ type: 'run.end', run: 'r1', durationMs: 9, failedFiles: 0 });
+  const run = await db.prisma.run.findUniqueOrThrow({ where: { id: 'r1' } });
+  assert.deepEqual([run.pid, run.node, run.durationMs, run.argv], [42, 'v24', 9, ['--quick']]);
+  const lr = await db.prisma.listRun.findFirstOrThrow();
+  assert.deepEqual([lr.status, lr.summary, lr.counts, lr.sites], ['finished', 'the summary', { uniqueEmails: 2 }, 3]);
+  const outs = await db.prisma.outputRun.findMany({ orderBy: { id: 'asc' } });
+  assert.deepEqual(outs.map((o) => [o.kind, o.categoryName, o.summary]), [['filter', 'c', 'filtered'], ['unique', null, 'combined']]);
+  await db.runs.append({ type: 'list.end', run: 'r2', cat: 'c', list: 'l', generation: 1, status: 'finished', mode: 'summary', durationMs: 1, text: 'rebuilt' });
+  assert.equal(await db.runs.interrupted('c', 'l'), undefined, 'a summary rebuilt with no start of its own is its own finished entry');
+  assert.equal(await db.prisma.listRun.count(), 2);
+  await db.close();
+});
+
+test('db: beginList resumes an interrupted list and opens a new generation for a re-scrape', async () => {
+  const { db, dir } = await openTestDb();
+  const first = await db.beginList({ cat: 'c', list: 'l', run: 'r1', mode: 'scrape', sites: 2, outputExists: false, keep: false });
   assert.deepEqual([first.generation, first.resumed, first.fresh], [1, false, false]);
-  db.sites.append(first, site('https://a.com/', 1));
-  db.close();
+  await db.sites.append(first, site('https://a.com/', 1));
+  await db.close();
 
-  const db2 = new Db(out); // the run died before list.end: the next one resumes
-  const second = db2.beginList({ cat: 'c', list: 'l', run: 'r2', mode: 'scrape', sites: 2, outputExists: false, keep: false });
+  const db2 = await Db.open(dir); // the run died before list.end: the next one resumes
+  const second = await db2.beginList({ cat: 'c', list: 'l', run: 'r2', mode: 'scrape', sites: 2, outputExists: false, keep: false });
   assert.deepEqual([second.generation, second.resumed], [1, true]);
-  assert.equal(db2.sites.loadList('c', 'l', second.generation).size, 1);
-  db2.runs.append({ type: 'list.end', run: 'r2', cat: 'c', list: 'l', generation: 1, status: 'finished' });
+  assert.equal((await db2.sites.loadList('c', 'l', second.generation)).size, 1);
+  await db2.runs.append({ type: 'list.end', run: 'r2', cat: 'c', list: 'l', generation: 1, status: 'finished' });
 
-  const retry = db2.beginList({ cat: 'c', list: 'l', run: 'r3', mode: 'retry', sites: 2, outputExists: true, keep: true });
+  const retry = await db2.beginList({ cat: 'c', list: 'l', run: 'r3', mode: 'retry', sites: 2, outputExists: true, keep: true });
   assert.deepEqual([retry.generation, retry.fresh], [1, false], 'a retry builds on the current results');
-  db2.runs.append({ type: 'list.end', run: 'r3', cat: 'c', list: 'l', generation: 1, status: 'finished' });
+  await db2.runs.append({ type: 'list.end', run: 'r3', cat: 'c', list: 'l', generation: 1, status: 'finished' });
 
-  const again = db2.beginList({ cat: 'c', list: 'l', run: 'r4', mode: 'scrape', sites: 2, outputExists: true, keep: false });
+  const again = await db2.beginList({ cat: 'c', list: 'l', run: 'r4', mode: 'scrape', sites: 2, outputExists: true, keep: false });
   assert.deepEqual([again.generation, again.fresh], [2, true], 'a finished list scraped again starts a new generation');
-  assert.equal(db2.sites.loadList('c', 'l', again.generation).size, 0);
-  db2.close();
+  assert.equal((await db2.sites.loadList('c', 'l', again.generation)).size, 0);
+  await db2.close();
 });
 
-test('db: one run at a time holds the page store', () => {
-  const out = tmp();
-  const a = new Db(out);
-  void a.pages;
-  fs.writeFileSync(path.join(a.files.locksDir, 'pages.lock'), String(process.ppid)); // pretend another live process owns it
-  const b = new Db(out);
-  assert.throws(() => b.pages, LockedError);
-  b.close();
-  a.close();
+test('locks: a live holder blocks, a dead one is taken over, release frees the list', async () => {
+  const { db } = await openTestDb();
+  const listId = await db.lists.ensure('c', 'l');
+  const put = (pid: number, host = os.hostname()) => db.prisma.$executeRaw`INSERT OR REPLACE INTO list_locks (list_id, run_id, pid, hostname, acquired_at) VALUES (${listId}, 'x', ${pid}, ${host}, ${Date.now()})`;
+  await put(process.ppid); // a live process that isn't us
+  await assert.rejects(db.lockList('c', 'l'), LockedError);
+  await put(999999999); // no such pid
+  assert.deepEqual(await db.staleLocks(), [{ list: 'c/l', pid: 999999999 }]);
+  const release = await db.lockList('c', 'l');
+  assert.equal((await db.prisma.listLock.findUniqueOrThrow({ where: { listId } })).pid, process.pid);
+  assert.equal(await db.lockList('c', 'l'), release, 'asking again in the same run gives the same lock');
+  await release();
+  assert.equal(await db.prisma.listLock.count(), 0);
+  await put(process.ppid, 'some-other-machine'); // another machine's lock can't be checked: it holds until it is old
+  await assert.rejects(db.lockList('c', 'l'), LockedError);
+  await db.close();
 });
 
-// ------------------------------------------------ revalidation, and the version 1 names
-
-const V1_LINE = (key: string, at: number, email: string) =>
-  `{"v":1,"k":"${key}","m":"http","a":${at},"host":"a.com","cat":"c","list":null,"site":null,"run":"legacy","d":{"url":"https://a.com/","emails":[{"email":"${email}","name":null}],"links":[],"at":${at}}}\n`;
-const linesOf = (file: string) => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
-
-test('pages: records written with the version 1 names (v,k,m,a,d) are found, indexed and read', () => {
-  const f = pagesFiles(tmp());
-  fs.writeFileSync(f.data, V1_LINE('a.com/old', 1_700_000_000_000, 'old@a.com'));
-  const repo = new PagesRepo(f); // builds the index over the old line
-  assert.equal(repo.has('http', 'a.com/old'), 1_700_000_000_000);
-  assert.equal(repo.getRecord('http', 'a.com/old')?.emails[0].email, 'old@a.com');
-  repo.view(who).put('http', 'a.com/new', rec('u', 'new@a.com', 1_700_000_000_005));
-  repo.close();
-  const lines = linesOf(f.data);
-  assert.match(lines[0], /^\{"v":1,"k":/);
-  assert.match(lines[1], /^\{"version":2,"pageKey":"a\.com\/new","mode":"http","fetchedAt":1700000000005,/);
-  const again = new PagesRepo(f); // reopened: both versions in one file are found
-  assert.equal(again.getRecord('http', 'a.com/old')?.emails[0].email, 'old@a.com');
-  assert.equal(again.getRecord('http', 'a.com/new')?.emails[0].email, 'new@a.com');
-  again.close();
+test('locks: two runs on one database never both hold a list', async () => {
+  const { db, dir } = await openTestDb();
+  const other = await Db.open(dir);
+  const mine = await db.lockList('c', 'l');
+  // the second handle is the same process, so it counts as "us": use a row that looks like a different live process
+  await db.prisma.$executeRaw`UPDATE list_locks SET pid = ${process.ppid}`;
+  await assert.rejects(other.lockList('c', 'l'), LockedError);
+  await db.prisma.$executeRaw`UPDATE list_locks SET pid = ${process.pid}`;
+  await mine();
+  await other.close();
+  await db.close();
 });
 
-for (const [name, first] of [['version 1', V1_LINE('a.com/p', 1_700_000_000_000, 'p@a.com')], ['version 2', null]] as const) {
-  test(`pages: a 304 renews the time of the stored record in place (${name} line), copying nothing`, async () => {
-    const f = pagesFiles(tmp());
-    if (first) fs.writeFileSync(f.data, first);
-    let repo = new PagesRepo(f);
-    if (!first) repo.view(who).put('http', 'a.com/p', rec('u', 'p@a.com', 1_700_000_000_000));
-    const before = fs.readFileSync(f.data, 'utf8');
-    const t0 = Date.now();
-    const r = await repo.view(who).load('http', 'a.com/p', t0 + 1000, async () => NOT_MODIFIED);
-    assert.ok(r && r !== 'gone' && !r.reused);
-    assert.equal(r.rec.emails[0].email, 'p@a.com');
-    assert.ok(r.rec.at >= t0, 'the page now says it was checked today');
-    const after = fs.readFileSync(f.data, 'utf8');
-    assert.equal(after.length, before.length, 'no record was appended and the line kept its length');
-    assert.equal(after.split('\n').filter(Boolean).length, 1);
-    assert.equal(after.replace(/\d{13}/g, 'T'), before.replace(/\d{13}/g, 'T'), 'only the time digits changed');
-    assert.equal(repo.has('http', 'a.com/p'), r.rec.at);
-    repo.close();
-    repo = new PagesRepo(f); // the new time is what the file says, so a rebuilt index agrees
-    assert.equal(repo.getRecord('http', 'a.com/p')?.at, r.rec.at);
-    repo.close();
-    fs.rmSync(f.index);
-    repo = new PagesRepo(f);
-    assert.equal(repo.has('http', 'a.com/p'), r.rec.at);
-    repo.close();
-  });
-}
+test('db: read-only means nothing can be written, and a missing database is not created', async () => {
+  const { dir } = await openTestDb().then(async (x) => { await x.db.close(); return x; });
+  const ro = await Db.open(dir, { readOnly: true });
+  await assert.rejects(ro.sites.append(ref(), site('https://a.com/')), /read-only/);
+  await assert.rejects(ro.runs.append({ type: 'run.start', run: 'r' }), /read-only/);
+  assert.throws(() => ro.pagesFor(who), /read-only/);
+  assert.throws(() => ro.lockList('c', 'l'), /read-only/);
+  await ro.close();
+});
 
-test('pages: a 200 replaces the old record with the new content', async () => {
-  const f = pagesFiles(tmp());
-  fs.writeFileSync(f.data, V1_LINE('a.com/p', 1_700_000_000_000, 'old@a.com'));
-  const repo = new PagesRepo(f);
-  const r = await repo.view(who).load('http', 'a.com/p', Date.now() + 1000, async () => rec('u', 'new@a.com', Date.now()));
-  assert.ok(r && r !== 'gone' && !r.reused);
-  assert.equal(repo.getRecord('http', 'a.com/p')?.emails[0].email, 'new@a.com');
-  assert.equal(linesOf(f.data).length, 2, 'the new version is appended; db:upgrade drops the old line');
-  repo.close();
+test('sites: a list with thousands of sites and emails loads whole (no bound-parameter limit)', async () => {
+  const { db } = await openTestDb();
+  const sites = 2600, per = 14; // more rows than any one query may bind
+  for (let i = 0; i < sites; i += 100) {
+    await Promise.all(Array.from({ length: Math.min(100, sites - i) }, (_, k) => db.sites.append(ref(), site(`https://s${i + k}.com/`, per))));
+  }
+  const loaded = await db.sites.loadList('c', 'l');
+  assert.equal(loaded.size, sites);
+  assert.equal([...loaded.values()].reduce((n, r) => n + r.emails.length, 0), sites * per);
+  await db.close();
 });

@@ -8,14 +8,22 @@
     "scrape": "UV_THREADPOOL_SIZE=${UV_THREADPOOL_SIZE:-16} node --import tsx src/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test test/*.test.ts",
-    "db:migrate": "node --import tsx scripts/db-migrate.ts",
     "db:verify": "node --import tsx scripts/db-verify.ts",
-    "db:upgrade": "node --import tsx scripts/db-upgrade.ts"
+    "postinstall": "prisma generate",
+    "db:generate": "prisma generate",
+    "db:migrate:dev": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:studio": "prisma studio",
+    "db:import": "node --import tsx scripts/db-import.ts"
   },
   "dependencies": {
+    "@prisma/adapter-better-sqlite3": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "better-sqlite3": "13.2.0",
     "cheerio": "^1.2.0",
     "csv-parse": "^7.0.3",
     "csv-stringify": "^6.9.0",
+    "dotenv": "18.0.10",
     "p-limit": "^7.3.3",
     "pino": "^10.4.0",
     "pino-pretty": "^13.2.0",
@@ -25,14 +33,22 @@
     "undici": "^7.30.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.5",
+    "@types/better-sqlite3": "9.6.0",
+    "@types/node": "^26.6.6",
+    "prisma": "7.10.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.15"
   },
   "allowScripts": {
-    "esbuild@0.28.2": true
+    "esbuild@0.28.2": true,
+    "prisma@7.10.1": true,
+    "@prisma/engines@7.10.1": true,
+    "better-sqlite3@13.2.0": true
+  },
+  "overrides": {
+    "better-sqlite3": "13.2.0"
   }
 }

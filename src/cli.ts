@@ -27,7 +27,7 @@ Crawl limits (defaults: deep crawl)
   --parallel-files           scrape several lists at once: their sites share one --concurrency pool,
                              so the slow tail of one list no longer idles the slots of another
 
-Pages already scraped (kept in results/db/pages.jsonl for every category; a page is never requested twice)
+Pages already scraped (kept in results/db/scraper.db for every category; a page is never requested twice)
   --revalidate[=DAYS]        ask again for stored pages older than DAYS days (30); with no number, for every stored page once
 
 robots.txt (respected by default)

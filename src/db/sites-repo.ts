@@ -1,13 +1,9 @@
-import fs from 'node:fs';
 import type { SiteResult } from '../crawler.js';
+import { Prisma as P } from '../generated/prisma/client.js';
 import { log } from '../logger.js';
-import { ensureTrailingNewline, openAppend, parseHead, readAt, scanLines, writeAll } from './jsonl.js';
-import { writeFileAtomic } from './lock.js';
-
-export interface SitesFiles {
-  data: string; // results/db/sites.jsonl
-  index: string; // results/db/sites.idx
-}
+import { emailColumns, num, siteColumns, toSiteResult } from './codec.js';
+import type { Prisma } from './client.js';
+import type { ListDirectory } from './lists.js';
 
 /** Which scrape of which list a site result belongs to. */
 export interface ListRef {
@@ -17,171 +13,128 @@ export interface ListRef {
   run: string;
 }
 
-/** A record of sites.jsonl. */
-export interface SiteRow extends ListRef {
-  version: number;
-  type: 'site' | 'drop';
-  writtenAt: number; // epoch ms
+/** One stored result with where it belongs. */
+export interface StoredSite {
+  cat: string;
+  list: string;
+  generation: number;
   site: string;
-  result?: SiteResult; // absent on a `drop`
+  writtenAt: number;
+  result: SiteResult;
 }
 
-/** Record schema version written to sites.jsonl. Version 1 used `v, t, g, a, r` for `version, type, generation, writtenAt, result`. */
-export const SITE_ROW_VERSION = 2;
-
-const BODY = Buffer.from(',"result":');
-const LEGACY_BODY = Buffer.from(',"r":');
-const BODIES = [BODY, LEGACY_BODY];
-
-/** A row's fields under their current names, whichever version wrote it (`h` may be a row without its body). */
-export function siteRowFields(h: Record<string, unknown>): Record<string, unknown> {
-  if (h.version !== undefined || h.v === undefined) return h;
-  const { v, t, g, a, r, ...rest } = h;
-  return { version: v, type: t, ...rest, generation: g, writtenAt: a, ...(r !== undefined ? { result: r } : {}) };
-}
-const SNAPSHOT_AFTER = 4 << 20; // bytes read past the saved index before it is saved again
-
-type Loc = { offset: number; length: number };
-type ListIdx = { generation: number; sites: Map<string, Loc> };
-const listKey = (cat: string, list: string) => `${cat}\0${list}`;
+const EMAIL_CHUNK = 400; // rows of 7 values per statement: far below SQLite's bound-variable limit
+const SCAN_PAGE = 400;
+const LOAD_PAGE = 400; // Prisma binds one parameter per site for the emails query, and assumes SQLite allows 999
 
 /**
- * The result of every site of every list, in `results/db/sites.jsonl`, one record per line:
- * `{"version":2,"type":"site","cat":..,"list":..,"generation":..,"run":..,"writtenAt":..,"site":..,"result":<SiteResult>}`. Within the newest
- * generation of a list the last record of a site wins, and a `drop` record (`"type":"drop"`) removes it again (a
- * retry that crawls a failed site afresh drops the old row so an interrupted retry still redoes it). Earlier
- * generations stay on disk and are ignored, the way a re-scrape used to rotate the old cache aside. Version 1
- * rows (`v, t, g, a, r`) are read as well; `npm run db:upgrade` rewrites them.
- *
- * `sites.idx` is a snapshot of where each current row sits (JSON, rebuildable); open reads it and scans only the
- * bytes written after it. Several processes may append at once (single whole-line writes to an O_APPEND file).
+ * The result of every site of every list (`site_results` + `site_emails`). Within the newest generation of a list
+ * the last result of a site wins; a `drop` removes it (a retry that crawls a failed site afresh drops the old row so
+ * an interrupted retry still redoes it). Earlier generations stay and are ignored unless asked for, the way a
+ * re-scrape used to rotate the old cache aside.
  */
 export class SitesRepo {
-  private readonly lists = new Map<string, ListIdx>();
-  private appendFd: number | null = null;
-  private readFd: number | null = null;
-  private scannedTo = 0;
-  private snapshotAt = 0;
+  constructor(private readonly prisma: Prisma, private readonly lists: ListDirectory, private readonly readOnly = false) {}
 
-  constructor(private readonly files: SitesFiles, private readonly opts: { readOnly?: boolean } = {}) {
-    this.loadSnapshot();
-    this.refresh();
-  }
-
-  private loadSnapshot(): void {
-    try {
-      const s = JSON.parse(fs.readFileSync(this.files.index, 'utf8')) as { version: number; scannedTo: number; lists: { cat: string; list: string; generation: number; sites: [string, number, number][] }[] };
-      if (s.version !== 2 || !(s.scannedTo >= 0)) return; // an older snapshot is rebuilt by scanning
-      const size = fs.existsSync(this.files.data) ? fs.statSync(this.files.data).size : 0;
-      if (s.scannedTo > size) return; // not this file's index
-      for (const l of s.lists) this.lists.set(listKey(l.cat, l.list), { generation: l.generation, sites: new Map(l.sites.map(([site, offset, length]) => [site, { offset, length }])) });
-      this.scannedTo = this.snapshotAt = s.scannedTo;
-    } catch {
-      this.lists.clear(); // no usable snapshot: scan from the start
-    }
-  }
-
-  /** Indexes the records written since the last scan (by this or another process). */
-  private refresh(): void {
-    if (!fs.existsSync(this.files.data)) return;
-    if (fs.statSync(this.files.data).size <= this.scannedTo) return;
-    this.scannedTo = scanLines(this.files.data, this.scannedTo, (data, s, e, off) => {
-      if (data[e - 1] !== 0x7d) return; // a complete record ends with `}`: this one was cut off
-      const raw = parseHead(data, s, e, BODIES);
-      const h = raw && siteRowFields(raw);
-      if (!h || typeof h.cat !== 'string' || typeof h.list !== 'string' || typeof h.site !== 'string' || typeof h.generation !== 'number') return;
-      const key = listKey(h.cat, h.list);
-      let l = this.lists.get(key);
-      if (!l || h.generation > l.generation) this.lists.set(key, (l = { generation: h.generation, sites: new Map() }));
-      if (h.generation < l.generation) return; // an earlier generation
-      if (h.type === 'drop') l.sites.delete(h.site);
-      else l.sites.set(h.site, { offset: off, length: e - s });
-    });
-  }
-
-  private saveSnapshot(): void {
-    const lists = [...this.lists].map(([key, l]) => {
-      const [cat, list] = key.split('\0');
-      return { cat, list, generation: l.generation, sites: [...l.sites].map(([site, x]) => [site, x.offset, x.length]) };
-    });
-    writeFileAtomic(this.files.index, JSON.stringify({ version: 2, scannedTo: this.scannedTo, lists }));
-    this.snapshotAt = this.scannedTo;
+  private guard(): void {
+    if (this.readOnly) throw new Error('the database is open read-only');
   }
 
   /** The newest generation of a list; 0 if it has no rows. */
-  generation(cat: string, list: string): number {
-    this.refresh();
-    return this.lists.get(listKey(cat, list))?.generation ?? 0;
+  async generation(cat: string, list: string): Promise<number> {
+    const listId = await this.lists.find(cat, list);
+    if (listId === undefined) return 0;
+    const r = await this.prisma.siteResult.aggregate({ where: { listId }, _max: { generation: true } });
+    return r._max.generation ?? 0;
   }
 
   /** The list's results by site, from `generation` (default: the newest). A generation with no rows yet is empty. */
-  loadList(cat: string, list: string, generation?: number): Map<string, SiteResult> {
-    this.refresh();
+  async loadList(cat: string, list: string, generation?: number): Promise<Map<string, SiteResult>> {
     const out = new Map<string, SiteResult>();
-    const l = this.lists.get(listKey(cat, list));
-    if (!l || (generation !== undefined && generation !== l.generation)) {
-      if (l && generation !== undefined && generation < l.generation) { // an earlier generation: read by scanning the file
-        this.scanRows((row) => {
-          if (row.cat !== cat || row.list !== list || row.generation !== generation) return;
-          if (row.type === 'drop') out.delete(row.site);
-          else if (row.result) out.set(row.site, row.result);
-        });
+    const listId = await this.lists.find(cat, list);
+    if (listId === undefined) return out;
+    const gen = generation ?? (await this.generation(cat, list));
+    if (!gen) return out;
+    // A page of rows at a time: the emails of a whole big list in one query would exceed SQLite's bound-parameter limit.
+    let cursor: number | undefined;
+    for (;;) {
+      const rows = await this.prisma.siteResult.findMany({
+        where: { listId, generation: gen }, orderBy: { id: 'asc' }, take: LOAD_PAGE, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        include: { emails: { orderBy: { position: 'asc' } } },
+      });
+      for (const row of rows) {
+        try {
+          out.set(row.site, toSiteResult(row));
+        } catch (err) {
+          log.warn({ err, site: row.site, cat, list }, `unreadable result for ${row.site} in ${cat}/${list}; it will be scraped again`);
+        }
       }
-      return out;
+      if (rows.length < LOAD_PAGE) return out;
+      cursor = rows[rows.length - 1].id;
     }
-    this.readFd ??= fs.openSync(this.files.data, 'r');
-    for (const [site, loc] of l.sites) {
-      try {
-        const row = siteRowFields(JSON.parse(readAt(this.readFd, loc.offset, loc.length)!.toString('utf8'))) as unknown as SiteRow;
-        if (row.result) out.set(site, row.result);
-      } catch (err) {
-        log.warn({ err, site, cat, list }, `unreadable result for ${site} in ${cat}/${list}; it will be scraped again`);
-      }
-    }
-    return out;
   }
 
-  /** Calls `cb` for every record in the file, all lists and generations, in order. Reads the whole file: for reports, not for runs. */
-  scanRows(cb: (row: SiteRow) => void): void {
-    scanLines(this.files.data, 0, (data, s, e) => {
-      try {
-        cb(siteRowFields(JSON.parse(data.toString('utf8', s, e))) as unknown as SiteRow);
-      } catch { /* an unfinished or damaged record */ }
+  /** Appends (stores) a finished site's result in the list's generation, replacing an earlier row of the same site. */
+  async append(who: ListRef, r: SiteResult, at = Date.now()): Promise<void> {
+    this.guard();
+    const listId = await this.lists.ensure(who.cat, who.list);
+    const cols = siteColumns(r);
+    const emails = emailColumns(r.emails);
+    const { resume, extra, ...scalars } = cols;
+    const data = { ...scalars, resume, extra: extra ? (extra as P.InputJsonObject) : P.DbNull, run: who.run, writtenAt: new Date(at) };
+    await this.prisma.$transaction(async (tx) => {
+      const row = await tx.siteResult.upsert({
+        where: { listId_generation_site: { listId, generation: who.generation, site: r.site } },
+        create: { listId, generation: who.generation, site: r.site, ...data },
+        update: data,
+        select: { id: true },
+      });
+      await tx.siteEmail.deleteMany({ where: { siteResultId: row.id } });
+      for (let i = 0; i < emails.length; i += EMAIL_CHUNK) {
+        await tx.siteEmail.createMany({ data: emails.slice(i, i + EMAIL_CHUNK).map((e) => ({ siteResultId: row.id, ...e })) });
+      }
     });
+  }
+
+  /** Removes a site's row from the list's generation, so the site is scraped again. */
+  async drop(who: ListRef, site: string): Promise<void> {
+    this.guard();
+    const listId = await this.lists.find(who.cat, who.list);
+    if (listId === undefined) return;
+    await this.prisma.siteResult.deleteMany({ where: { listId, generation: who.generation, site } });
   }
 
   /** The lists that have rows: newest generation and how many sites it holds. */
-  listSummaries(): { cat: string; list: string; generation: number; sites: number }[] {
-    this.refresh();
-    return [...this.lists].map(([key, l]) => {
-      const [cat, list] = key.split('\0');
-      return { cat, list, generation: l.generation, sites: l.sites.size };
-    });
+  async listSummaries(): Promise<{ cat: string; list: string; generation: number; sites: number }[]> {
+    const rows = await this.prisma.$queryRaw<{ cat: string; list: string; generation: bigint | number; sites: bigint | number }[]>`
+      SELECT c.name AS cat, l.name AS list, s.generation AS generation, COUNT(*) AS sites
+      FROM site_results s JOIN lists l ON l.id = s.list_id JOIN categories c ON c.id = l.category_id
+      WHERE s.generation = (SELECT MAX(generation) FROM site_results WHERE list_id = s.list_id)
+      GROUP BY s.list_id, s.generation ORDER BY c.name, l.name`;
+    return rows.map((r) => ({ cat: r.cat, list: r.list, generation: num(r.generation), sites: num(r.sites) }));
   }
 
-  private writeLine(text: string): void {
-    if (this.appendFd === null) {
-      ensureTrailingNewline(this.files.data);
-      this.appendFd = openAppend(this.files.data);
+  /** The business name and landing URL of every site ever scraped, oldest first: names another company's email by what we know of it. */
+  async businessNames(): Promise<{ site: string; finalUrl: string; business: string }[]> {
+    return this.prisma.siteResult.findMany({ where: { business: { not: '' } }, select: { site: true, finalUrl: true, business: true }, orderBy: [{ writtenAt: 'asc' }, { id: 'asc' }] });
+  }
+
+  /**
+   * Calls `cb` for every stored result (all lists and generations), in the order they were stored, reading a page of
+   * rows at a time. For reports and word-list builders, not for runs. The saved crawl state is skipped unless asked for.
+   */
+  async scan(cb: (row: StoredSite) => void, opts: { resume?: boolean } = {}): Promise<void> {
+    let cursor: number | undefined;
+    for (;;) {
+      const rows = await this.prisma.siteResult.findMany({
+        take: SCAN_PAGE, orderBy: { id: 'asc' }, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        include: { emails: { orderBy: { position: 'asc' } }, list: { include: { category: true } } },
+      });
+      if (!rows.length) return;
+      for (const row of rows) {
+        cb({ cat: row.list.category.name, list: row.list.name, generation: row.generation, site: row.site, writtenAt: row.writtenAt.getTime(), result: toSiteResult(opts.resume ? row : { ...row, resume: null }) });
+      }
+      cursor = rows[rows.length - 1].id;
     }
-    writeAll(this.appendFd, Buffer.from(text + '\n'));
-  }
-
-  /** Appends a finished site's result. Envelope fields come first, the result last, so an index never parses results. */
-  append(who: ListRef, r: SiteResult, at = Date.now()): void {
-    const head = JSON.stringify({ version: SITE_ROW_VERSION, type: 'site', cat: who.cat, list: who.list, generation: who.generation, run: who.run, writtenAt: at, site: r.site });
-    this.writeLine(`${head.slice(0, -1)},"result":${JSON.stringify(r)}}`);
-  }
-
-  /** Removes a site's row from the list's current generation, so the site is scraped again. */
-  drop(who: ListRef, site: string, at = Date.now()): void {
-    this.writeLine(JSON.stringify({ version: SITE_ROW_VERSION, type: 'drop', cat: who.cat, list: who.list, generation: who.generation, run: who.run, writtenAt: at, site }));
-  }
-
-  close(): void {
-    this.refresh();
-    if (!this.opts.readOnly && (this.scannedTo - this.snapshotAt > SNAPSHOT_AFTER || (!fs.existsSync(this.files.index) && this.scannedTo > 0))) this.saveSnapshot();
-    for (const fd of [this.readFd, this.appendFd]) if (fd !== null) fs.closeSync(fd);
-    this.readFd = this.appendFd = null;
   }
 }

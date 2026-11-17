@@ -1,3 +1,5 @@
+// First import so .env is loaded before paths.ts reads SCRAPER_RESULTS_DIR (ESM evaluates imports in order).
+import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import pLimit from 'p-limit';
@@ -9,8 +11,7 @@ import { initFileLogging, installProcessHandlers, log, LOG_DIR, parseLevel, runI
 import { setIgnoreRobotDisallow } from './robots.js';
 import { categoryOf, fileLayout, findInputs, groupOf, IN_DIR, OUT_DIR, ROOT } from './paths.js';
 import { describeFilter } from './filter.js';
-import { LockedError } from './db/lock.js';
-import { migrate, pendingSources } from './db/migrate.js';
+import { LockedError } from './db/locks.js';
 import { Db } from './db/open.js';
 import { describe, filteredPath, filterFile, fmtDuration, previewFile, processFile, runUnique, staleState, type RunOptions } from './run.js';
 
@@ -51,18 +52,14 @@ async function main() {
   setIgnoreRobotDisallow(ignoreRobotDisallow); // before anything can crawl; --unique never crawls and was rejected above
   const dryRun = flags.has('dry-run');
   const filter = suffixFilter(parsed) ?? undefined; // outputs only: every email is still scraped and stored
-  const store = (db = new Db(OUT_DIR, { readOnly: dryRun }));
-  // Lists, pages and history of the old per-category layout are imported once, before anything else reads the database.
-  const legacy = pendingSources(store);
-  if (legacy.length && dryRun) log.info(`${legacy.length} files of the old per-category layout are not in the database yet; the first real run imports them (npm run db:migrate does it on its own)`);
-  if (legacy.length && !dryRun) migrate(store);
-  const beginRun = (options: unknown) => { if (!dryRun) store.runs.append({ type: 'run.start', run: runId, pid: process.pid, argv: process.argv.slice(2), options, node: process.version }); };
+  const store = (db = await Db.open(OUT_DIR, { readOnly: dryRun }, () => runId));
+  const beginRun = async (options: unknown) => { if (!dryRun) await store.runs.append({ type: 'run.start', run: runId, pid: process.pid, argv: process.argv.slice(2), options, node: process.version }); };
   if (flags.has('unique')) {
     const other = ['force', 'new-only', ...RETRY_FLAGS, 'summary-only', 'include-interrupted', 'quick', 'check-mx', 'revalidate', 'dry-run', 'ignore-robot-disallow', 'parallel-files'].filter((f) => flags.has(f));
     if (other.length) throw new Error(`--unique only combines existing outputs; it can't be used with --${other.join(', --')}`);
-    beginRun({ filter });
-    runUnique(store, fileArgs, filter);
-    store.runs.append({ type: 'run.end', run: runId, durationMs: Date.now() - startedAt, failedFiles: 0 });
+    await beginRun({ filter });
+    await runUnique(store, fileArgs, filter);
+    await store.runs.append({ type: 'run.end', run: runId, durationMs: Date.now() - startedAt, failedFiles: 0 });
     await shutdown();
     return 0;
   }
@@ -81,7 +78,7 @@ async function main() {
     ...(ignoreRobotDisallow ? { ignoreRobotDisallow: true } : {}),
   };
   setHostConcurrency(opts.hostConcurrency);
-  beginRun(opts);
+  await beginRun(opts);
   log.info({ argv: process.argv.slice(2), options: opts, node: process.version, logDir: path.relative(ROOT, LOG_DIR) }, `Run ${runId} started (pid ${process.pid})`);
   if (!summaryOnly) log.info(`Crawl options: ${describe(opts)}`);
   if (ignoreRobotDisallow && !summaryOnly) log.warn('robots.txt Disallow rules are ignored this run (--ignore-robot-disallow); a 5xx robots.txt and the Crawl-delay still apply');
@@ -125,7 +122,7 @@ async function main() {
   };
   for (const { file: f, layout } of targets) {
     if (!fs.existsSync(f)) { log.error({ input: f }, `Not found: ${f}`); failedFiles++; continue; }
-    const interrupted = !!store.runs.interrupted(layout.group, layout.base);
+    const interrupted = !!(await store.runs.interrupted(layout.group, layout.base));
     const hasOutput = fs.existsSync(layout.outFile);
     const skip = skipReason({ force, newOnly, retry: !!retry, summaryOnly, hasOutput, interrupted });
     if (skip === 'finished') {
@@ -137,7 +134,7 @@ async function main() {
       continue;
     }
     if (dryRun) {
-      log.info({ input: path.relative(ROOT, f) }, previewFile(store, f, layout, retry, summaryOnly, newOnly, filter, includeInterrupted));
+      log.info({ input: path.relative(ROOT, f) }, await previewFile(store, f, layout, retry, summaryOnly, newOnly, filter, includeInterrupted));
       continue;
     }
     scrapeTargets.push({ file: f, layout });
@@ -160,25 +157,27 @@ async function main() {
   if (shared) await Promise.all(scrapeTargets.map(scrapeOne));
   else for (const t of scrapeTargets) await scrapeOne(t);
   if (dryRun) {
-    for (const line of staleState(store, findInputs(IN_DIR))) log.info(line);
+    for (const line of await staleState(store, findInputs(IN_DIR))) log.info(line);
     log.info('Dry run: nothing was scraped or written');
+    await shutdown();
     return 0;
   }
-  store.runs.append({ type: 'run.end', run: runId, durationMs: Date.now() - startedAt, failedFiles });
+  await store.runs.append({ type: 'run.end', run: runId, durationMs: Date.now() - startedAt, failedFiles });
   await shutdown();
   log.info({ durationMs: Date.now() - startedAt, failedFiles }, `Run ${runId} finished in ${fmtDuration(Date.now() - startedAt)}${failedFiles ? `; ${failedFiles} file(s) failed` : ''}`);
   return failedFiles ? 1 : 0;
 }
 
 const shutdown = async () => {
-  db?.close();
+  await db?.close();
   await closeBrowser();
 };
 installProcessHandlers(shutdown);
 main().then(
   (code) => process.exit(code ?? 0),
-  (err) => {
+  async (err) => {
     log.fatal({ err }, 'run failed');
+    await shutdown().catch(() => undefined); // writes the buffered pages and frees the list locks
     process.exit(1);
   },
 );

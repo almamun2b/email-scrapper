@@ -108,8 +108,12 @@ export function initFileLogging(level: LevelWithSilent = 'info'): void {
   // The logger itself must pass the most verbose stream's level.
   const verbose = level === 'silent' ? 'info' : pino.levels.values[level] < pino.levels.values.info ? level : 'info';
   log.level = verbose;
-  const retention = Number(process.env.LOG_RETENTION_DAYS ?? 30);
-  pruneOldLogs(retention);
+  pruneOldLogs(retentionDays());
+}
+
+/** LOG_RETENTION_DAYS as days: empty falls back to the 30-day default, 0 keeps the logs forever. */
+export function retentionDays(raw: string | undefined = process.env.LOG_RETENTION_DAYS): number {
+  return Number(raw || 30);
 }
 
 /**

@@ -1,73 +1,116 @@
 /**
- * Checks that everything in the old per-category layout made it into results/db/ and results/emails/. Reads
- * only (it takes the page-store lock, so don't run it during a scrape). Exits 1 if anything is missing.
+ * Checks that the SQLite database (results/db/scraper.db) holds everything the old JSON-lines files hold:
+ * every site result of every list and generation, every live page (same time, same record), and the list history.
+ * Read-only. Exits 1 on any difference and prints examples.
  *
- *   npm run db:verify [-- --sample=2000]
- *
- * For each old category it compares: the line count of `.pages` against what the import read, a random sample of
- * its pages against the page store, every list's last row per site against the database (emails and error), the
- * interrupted-scrape markers against the run history, and every output CSV against its copy.
+ *   npm run db:verify                       everything (the pages take a while: 8 GB)
+ *   npm run db:verify -- --every=50         only every 50th page
+ *   npm run db:verify -- --skip=pages
  */
 import fs from 'node:fs';
-import path from 'node:path';
+import type { SiteResult } from '../src/crawler.js';
 import { Db } from '../src/db/open.js';
-import { listSources, readLegacyCache, type Source } from '../src/db/migrate.js';
-import { scanLines } from '../src/db/jsonl.js';
-import type { Mode } from '../src/db/pages-repo.js';
-import { OUT_DIR } from '../src/paths.js';
+import { LegacyPages } from '../src/db/legacy/pages.js';
+import { runEventFields, scanRunEvents } from '../src/db/legacy/runs.js';
+import { scanSiteRows } from '../src/db/legacy/sites.js';
+import { dbFiles, OUT_DIR } from '../src/paths.js';
 
-const sample = Number(process.argv.find((a) => a.startsWith('--sample='))?.slice(9) ?? 2000);
-const db = new Db(OUT_DIR);
-const problems: string[] = [];
-const ok = (msg: string) => console.log(`  ok    ${msg}`);
-const bad = (msg: string) => { problems.push(msg); console.log(`  FAIL  ${msg}`); };
-const ledger = (JSON.parse(fs.readFileSync(db.files.manifest, 'utf8')).migrations ?? {}) as Record<string, Record<string, number>>;
+const arg = (n: string) => process.argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
+const every = Math.max(1, Number(arg('every') ?? 1));
+const skip = new Set((arg('skip') ?? '').split(',').filter(Boolean));
+const files = dbFiles(OUT_DIR);
+const db = await Db.open(OUT_DIR, { readOnly: true });
+let bad = 0;
+const fail = (msg: string) => { bad++; if (bad <= 40) console.log(`  MISMATCH ${msg}`); };
+const ok = (msg: string) => console.log(`  ok  ${msg}`);
 
-function checkPages(s: Source): void {
-  const l = ledger[s.key];
-  if (!l) return bad(`${s.key}: not imported yet`);
-  let lines = 0;
-  const picks: { mode: Mode; key: string; at: number }[] = [];
-  const every = Math.max(1, Math.floor((l.read ?? 1) / sample));
-  scanLines(s.file, 0, (data, st, e) => {
-    lines++;
-    if (lines % every !== 0) return;
-    const t1 = data.indexOf(9, st), t2 = data.indexOf(9, t1 + 1);
-    if (t1 < 0 || t2 < 0 || t2 >= e) return;
-    picks.push({ mode: data[st] === 0x68 ? 'http' : 'browser', key: data.toString('utf8', st + 1, t1), at: Number(data.toString('latin1', t1 + 1, t2)) });
+/** A value as canonical JSON (sorted keys, no undefined), to compare records whatever their key order. */
+function canon(v: unknown): string {
+  return JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x as object).filter(([, y]) => y !== undefined).sort(([a], [b]) => a.localeCompare(b))) : x));
+}
+
+// ---- site results: every list, every generation ----
+if (!skip.has('sites') && fs.existsSync(files.sites)) {
+  console.log('site results');
+  const old = new Map<string, Map<string, SiteResult>>(); // `cat\0list\0generation` -> site -> result
+  scanSiteRows(files.sites, (row) => {
+    const key = `${row.cat}\0${row.list}\0${row.generation}`;
+    let m = old.get(key);
+    if (!m) old.set(key, (m = new Map()));
+    if (row.type === 'drop') m.delete(row.site);
+    else if (row.result) m.set(row.site, { ...row.result, site: row.result.site ?? row.site });
   });
-  if (l.imported + l.skipped + l.bad !== lines) bad(`${s.key}: ${lines} lines, but the import accounts for ${l.imported + l.skipped + l.bad}`);
-  else ok(`${s.key}: ${lines} lines = ${l.imported} imported + ${l.skipped} already present + ${l.bad} unreadable`);
-  let missing = 0;
-  for (const p of picks) {
-    const at = db.pages.has(p.mode, p.key);
-    if (at === undefined || at < p.at) missing++;
+  let sites = 0;
+  for (const [key, expected] of old) {
+    const [cat, list, gen] = key.split('\0');
+    if (!expected.size) continue;
+    const got = await db.sites.loadList(cat, list, Number(gen));
+    sites += expected.size;
+    if (got.size !== expected.size) fail(`${cat}/${list} generation ${gen}: ${got.size} sites stored, ${expected.size} expected`);
+    for (const [site, r] of expected) {
+      const g = got.get(site);
+      if (!g) { fail(`${cat}/${list} generation ${gen}: ${site} is missing`); continue; }
+      if (canon(g) !== canon(r)) fail(`${cat}/${list} generation ${gen}: ${site} differs\n      old: ${canon(r).slice(0, 300)}\n      new: ${canon(g).slice(0, 300)}`);
+    }
   }
-  if (missing) bad(`${s.key}: ${missing} of ${picks.length} sampled pages are missing or older in the page store`);
-  else ok(`${s.key}: ${picks.length} sampled pages found, as new or newer`);
+  ok(`${old.size} list generations, ${sites} site results compared`);
 }
 
-function checkCache(s: Source): void {
-  if (!ledger[s.key]) return bad(`${s.key}: not imported yet`);
-  const last = new Map(readLegacyCache(s.file).map((r) => [r.site, r]));
-  const stored = db.sites.loadList(s.cat!, s.list!, s.g);
-  const diff = [...last].filter(([site, r]) => { const x = stored.get(site); return !x || x.emails.length !== r.emails.length || x.error !== r.error; });
-  if (diff.length || stored.size !== last.size) bad(`${s.key}: ${last.size} sites in the old cache, ${stored.size} stored; ${diff.length} differ`);
-  else ok(`${s.key}: ${last.size} sites match`);
+// ---- run history: lists that are interrupted ----
+if (!skip.has('history') && fs.existsSync(files.runs)) {
+  console.log('run history');
+  const state = new Map<string, boolean>(); // list -> latest event was a start
+  let starts = 0, runStarts = 0;
+  scanRunEvents(files.runs, (ev) => {
+    const e = runEventFields(ev as Record<string, unknown>);
+    if (e.type === 'run.start') runStarts++;
+    if ((e.type === 'list.start' || e.type === 'list.end') && typeof e.cat === 'string' && typeof e.list === 'string') {
+      state.set(`${e.cat}/${e.list}`, e.type === 'list.start');
+      if (e.type === 'list.start') starts++;
+    }
+  });
+  const expected = new Set([...state].filter(([, open]) => open).map(([k]) => k));
+  const got = new Set((await db.runs.interruptedLists()).map((l) => `${l.cat}/${l.list}`));
+  for (const k of expected) if (!got.has(k)) fail(`${k} is interrupted in the old history but not in the database`);
+  for (const k of got) if (!expected.has(k)) fail(`${k} is interrupted in the database but not in the old history`);
+  const listRuns = await db.prisma.listRun.count({ where: { mode: { not: 'summary' } } });
+  const runs = await db.prisma.run.count({ where: { pid: { not: null } } });
+  if (runs < runStarts) fail(`${runs} runs with a start stored, ${runStarts} in the old history`);
+  ok(`${expected.size} interrupted list(s) agree; ${runs} runs, ${listRuns} list runs stored (${starts} list starts in the old file)`);
 }
 
-for (const s of listSources(OUT_DIR)) {
-  if (s.kind === 'pages') checkPages(s);
-  else if (s.kind === 'cache') checkCache(s);
-  else if (s.kind === 'marker') {
-    if (!ledger[s.key]) bad(`${s.key}: not imported yet`);
-    else if (db.runs.interrupted(s.cat!, s.list!)) ok(`${s.cat}/${s.list}: interrupted, will resume`);
-    else bad(`${s.cat}/${s.list}: was interrupted but the history does not say so`);
-  } else if (s.kind === 'csv') {
-    if (!s.dest || !fs.existsSync(s.dest)) bad(`${s.key}: not copied`);
-    else if (!fs.readFileSync(s.dest).equals(fs.readFileSync(s.file))) console.log(`  note  ${path.relative(OUT_DIR, s.dest)} differs from the old ${s.key} (rebuilt since?)`);
-  } else if (!ledger[s.key]) bad(`${s.key}: not imported yet`);
+// ---- pages ----
+if (!skip.has('pages') && fs.existsSync(files.pages)) {
+  console.log('pages');
+  const legacy = new LegacyPages({ data: files.pages, index: files.pagesIndex });
+  let n = 0, checked = 0, batch: { mode: 'http' | 'browser'; key: string; at: number; gone: boolean; rec?: unknown }[] = [];
+  const t0 = Date.now();
+  const check = async () => {
+    const part = batch;
+    batch = [];
+    await Promise.all(part.map(async (p) => {
+      const at = await db.pages.has(p.mode, p.key);
+      if (at === undefined) return fail(`${p.mode} ${p.key} is missing`);
+      if (at !== p.at) return fail(`${p.mode} ${p.key}: time ${at}, expected ${p.at}`);
+      const rec = await db.pages.getRecord(p.mode, p.key);
+      if (p.gone) { if (rec) fail(`${p.mode} ${p.key} should be a 404 but has a record`); return; }
+      if (!rec || canon(rec) !== canon(p.rec)) fail(`${p.mode} ${p.key} differs\n      old: ${canon(p.rec).slice(0, 300)}\n      new: ${canon(rec).slice(0, 300)}`);
+    }));
+    checked += part.length;
+    if (checked % 200_000 < 2000) console.log(`  ${checked} pages checked (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
+  };
+  await legacy.scanLive(0, async (p) => {
+    if (n++ % every) return;
+    batch.push({ mode: p.mode, key: p.key, at: p.at, gone: p.gone, rec: p.rec });
+    if (batch.length >= 2000) await check();
+  });
+  await check();
+  const [count] = await db.prisma.$queryRaw<{ n: bigint }[]>`SELECT COUNT(*) AS n FROM pages`;
+  if (Number(count.n) !== n) fail(`${count.n} pages stored, ${n} live pages in the old file`); // (the old index header's own count is only refreshed at checkpoints, so it is not used)
+  ok(`${checked} of ${n} pages compared${every > 1 ? ` (every ${every}th)` : ''}; ${count.n} stored, ${n} live in the old file`);
+  legacy.close();
 }
-db.close();
-console.log(problems.length ? `\n${problems.length} problem(s).` : '\nEverything in the old layout is in the database.');
-process.exit(problems.length ? 1 : 0);
+
+await db.close();
+console.log(bad ? `\n${bad} mismatch(es)` : '\nverified: the database matches the old files');
+process.exit(bad ? 1 : 0);

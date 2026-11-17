@@ -5,7 +5,7 @@ Crawls every website listed in a CSV file and extracts every email address it ca
 ```
 websites/healthcare-nz/dentists.nz.csv   ──►   results/emails/healthcare-nz/dentists.nz.csv
 (list of websites, in a category folder)        (name, email, website, link)
-                                                results/db/  (every page, every site's result, the run summaries)
+                                                results/db/scraper.db  (every page, every site's result, the run summaries)
 ```
 
 Built with TypeScript on Node.js. It uses [cheerio](https://cheerio.js.org/) to parse HTML and [Playwright](https://playwright.dev/) (headless Chromium) as a fallback for JavaScript-rendered sites.
@@ -78,19 +78,19 @@ npm test
    npm run scrape
    ```
 
-3. Collect the results from `results/healthcare-nz/emails/vets.nz.csv`. The summary is in `results/db/run-history.jsonl` (also printed at the end of the run).
+3. Collect the results from `results/healthcare-nz/emails/vets.nz.csv`. The summary is in the database (`list_runs.summary`, also printed at the end of the run).
 
 With no arguments, `npm run scrape` processes only files in `websites/` (and its category folders) that don't have an output yet, so you can keep adding lists and re-running the same command.
 
 ## Categories
 
-A website list belongs to the category named by its folder. Its output CSVs go into a folder of the same name under `results/emails/`; everything the scraper remembers goes into the one database folder `results/db/` (see [The database and resuming](#the-database-and-resuming)):
+A website list belongs to the category named by its folder. Its output CSVs go into a folder of the same name under `results/emails/`; everything the scraper remembers goes into the one SQLite database `results/db/scraper.db` (see [The database and resuming](#the-database-and-resuming)):
 
 ```
 websites/car-dealers-au/ford.au.csv   ──►   results/emails/car-dealers-au/ford.au.csv
                                             results/emails/car-dealers-au/unique/car-dealers-au.csv   (from --unique)
                                             results/emails/car-dealers-au/filtered/ford.au.<filter>.csv   (from --include-suffix / --exclude-suffix)
-                                            results/db/   (pages, site results and the summary of the run, for all categories)
+                                            results/db/scraper.db   (pages, site results and the summary of the run, for all categories)
 ```
 
 - Current categories: `auto-repair-au`, `auto-repair-nz`, `car-dealers-au`, `car-dealers-nz`, `churches-au`, `entertainments-au`, `gifts-au`, `healthcare-nz`, `martial-arts-au`, `pizza-au`, `pizza-nz`, `political-au`, `political-nz`. A category is named for its topic and country (e.g. `healthcare-nz`); a new category is just a new folder: create `websites/<category>/` and put the CSVs in it. Only one level of folders counts.
@@ -175,7 +175,7 @@ results/emails/car-dealers-au/unique/car-dealers-au.csv                       --
 results/emails/car-dealers-au/unique/car-dealers-au.exclude-suffix-de-edu-gov.csv    --unique with the filter
 ```
 
-  The filtered files are never read by `--unique`. Columns are the usual `name,email,website,link`. Each filter run records a summary in the run history (`filter.end` / `unique.end` in `results/db/run-history.jsonl`) with how many emails were kept and which endings were dropped.
+  The filtered files are never read by `--unique`. Columns are the usual `name,email,website,link`. Each filter run records a summary in the run history (`output_runs` in the database) with how many emails were kept and which endings were dropped.
 - There is no country filter: to keep or drop a country, list its ending, e.g. `--include-suffix=.au,.nz`.
 
 ## Command reference
@@ -324,11 +324,11 @@ As with any setting, start here and check the first file's summary: high `unreac
 
 ### Pages are scraped once
 
-Every page the scraper fetches is kept in `results/db/pages.jsonl`, shared by all the lists of **all categories** and by later runs, together with who fetched it (category, list, site, run). When any site reaches a page again, with the same emails and links it gave before, the page is **not requested again**: sites of one group domain, several domains redirecting to one server, a list that grew (`--new-only`), another category that lists the same business, or a re-run. Pages are told apart by URL (without tracking and session parameters, `www.`, a trailing slash or a `#fragment`) and by how they were fetched (plain HTTP, or the browser, which sees what HTTP can't, so the two never stand in for each other). A 404 is remembered too. The store has an index file (`pages.idx`), so opening it does not read the pages and finding one takes two reads, however many are stored.
+Every page the scraper fetches is kept in the `pages` table of `results/db/scraper.db`, shared by all the lists of **all categories** and by later runs, together with who fetched it (category, list, site, run). When any site reaches a page again, with the same emails and links it gave before, the page is **not requested again**: sites of one group domain, several domains redirecting to one server, a list that grew (`--new-only`), another category that lists the same business, or a re-run. Pages are told apart by URL (without tracking and session parameters, `www.`, a trailing slash or a `#fragment`) and by how they were fetched (plain HTTP, or the browser, which sees what HTTP can't, so the two never stand in for each other). A 404 is remembered too. The table is indexed by (mode, page key), so finding a page is one index lookup however many are stored.
 
 Reused pages count toward `--max-pages`, so a site gives the same result as it would without the store; only the requests are saved. The summary shows `N pages fetched + M reused`.
 
-**Revalidation.** A stored page older than 30 days (change it with `--revalidate=DAYS`) is asked about again the next time a crawl reaches it. If the server gave an `ETag` or `Last-Modified`, the request is conditional, and a `304 Not Modified` keeps the stored copy without downloading the page. `--revalidate` with no number asks again about every stored page, once in the run, and so does scraping a list again from scratch (`--force`, or naming a file that already has an output). If the server sent new content (200) the new version replaces the stored one; on a 304 the stored record is kept and only its `fetchedAt` time becomes today's. The file is never deleted (see [the database](#the-database-and-resuming) for `npm run db:upgrade`). Only one scraping run at a time can use the page store (`results/db/locks/pages.lock`); a second run stops with the usual "in use by another run" error.
+**Revalidation.** A stored page older than 30 days (change it with `--revalidate=DAYS`) is asked about again the next time a crawl reaches it. If the server gave an `ETag` or `Last-Modified`, the request is conditional, and a `304 Not Modified` keeps the stored copy without downloading the page. `--revalidate` with no number asks again about every stored page, once in the run, and so does scraping a list again from scratch (`--force`, or naming a file that already has an output). If the server sent new content (200) the new version replaces the stored one; on a 304 the stored record is kept and only its fetch time becomes today's. Pages are never deleted (see [the database](#the-database-and-resuming)). Several scraping runs can share the database; two runs can't work on the same list at once (the second stops with the usual "in use by another run" error).
 
 ### Is a high concurrency setting safe?
 
@@ -344,7 +344,7 @@ The most aggressive setting you might use is `--concurrency=24 --page-concurrenc
 - The per-server cap counts hostnames, not shared platforms. Hundreds of dealer sites run on the same platforms and CDNs, so those providers can still see a burst. Some rate-limit or block it, and blocked sites then look like "no emails found".
 - Heavily loaded sites hit the per-site budget (`--budget`, 20 minutes by default) sooner and return partial results, so you can get fewer emails until you continue them with `--retry-budget-queued`.
 
-**Recommended approach:** start with a moderate setting and watch the first file's failure counts in its summary (printed at the end of the file, and kept in `results/db/run-history.jsonl`). Raise the numbers only if the failures stay low.
+**Recommended approach:** start with a moderate setting and watch the first file's failure counts in its summary (printed at the end of the file, and kept in the database, `list_runs.summary`). Raise the numbers only if the failures stay low.
 
 ```bash
 npm run scrape -- --concurrency=16 --page-concurrency=3 --host-concurrency=3
@@ -370,7 +370,7 @@ npm run scrape -- websites/big.csv --max-pages=800 --budget=40
 npm run scrape -- websites/huge.csv --max-depth=2 --concurrency=16
 ```
 
-The options used are also written into each summary (in `results/db/run-history.jsonl`), so you can see how every run was configured.
+The options used are also stored with each run (`runs.options` in the database), so you can see how every run was configured.
 
 ## Running long jobs
 
@@ -404,11 +404,11 @@ kill 23456
 
 The scraper logs `SIGTERM received, shutting down`, closes the headless browser and exits. Stopping only the `npm` PID leaves the scraper running in the background.
 
-**Resume** after a stop, crash or reboot: run the same command again, or a plain `npm run scrape`. Sites already stored for the list in `results/db/sites.jsonl` are skipped. This also works for an interrupted re-scrape (`--force` or an explicit file). Two runs can't work on the same file at once: the second one skips it with an error (see [Cache and resuming](#cache-and-resuming)).
+**Resume** after a stop, crash or reboot: run the same command again, or a plain `npm run scrape`. Sites already stored for the list in the database are skipped. This also works for an interrupted re-scrape (`--force` or an explicit file). Two runs can't work on the same file at once: the second one skips it with an error (see [Cache and resuming](#cache-and-resuming)).
 
 After a run finishes:
 - `results/emails/<category>/<name>.csv` holds the results.
-- The summary is in `results/db/run-history.jsonl` (the `list.end` event of the run) and printed at the end: websites with emails, failures by reason, unique emails, and name breakdown.
+- The summary is in the database (`list_runs.summary`) and printed at the end: websites with emails, failures by reason, unique emails, and name breakdown.
 - Emails are unique within each file. For one list without repeats across files, run `npm run scrape -- --unique websites/car-dealers-au/*.au.csv` (writes `results/emails/car-dealers-au/unique/all.csv`).
 - `logs/error-<date>.log` lists every error from the run with its stack trace. If it's empty, nothing went wrong internally. See [Diagnostic logs](#diagnostic-logs).
 - If many sites failed with `unreachable` or `timeout` (often network hiccups), run `npm run scrape -- websites/<name>.csv --retry-failed`.
@@ -505,7 +505,7 @@ Note that `npm run scrape -- websites/car-dealers-au/*.au.csv` treats the files 
 
 ## Run summaries
 
-After each CSV is processed, a summary is printed and **recorded** in `results/db/run-history.jsonl` as the `text` of a `list.end` event (next to its counts, mode and duration), so the file keeps a history of every run. Filtered and unique runs add `filter.end` and `unique.end` events the same way. Read them with, for example, `jq -r 'select(.t=="list.end" and .list=="dentists.nz") | .text' results/db/run-history.jsonl`.
+After each CSV is processed, a summary is printed and **recorded** in the database as `list_runs.summary` (next to its counts, mode and duration), so it keeps a history of every run. Filtered and unique runs are recorded the same way in `output_runs`. Read them with, for example, `sqlite3 results/db/scraper.db "select summary from list_runs r join lists l on l.id = r.list_id where l.name = 'dentists.nz' order by r.id desc limit 1"` (or `npm run db:studio`).
 
 ```
 [2026-09-29 13:49:30] veterinarians.nz.csv  (scrape, took 38m 12s)
@@ -586,26 +586,23 @@ jq -c 'select(.site == "https://example.co.nz/")' logs/scraper-2026-10-03.log
 
 ## The database and resuming
 
-Everything the scraper remembers is in `results/db/` (record layouts: [docs/db-schema.md](docs/db-schema.md)). The files are JSON lines (the newest record wins; only the scraper itself ever changes written data), shaped like tables so they can move to SQLite later:
+Everything the scraper remembers is one SQLite file, `results/db/scraper.db`, used through Prisma 7 (tables, indexes and rules: [docs/db-schema.md](docs/db-schema.md)). Only the scraper itself ever changes it.
 
-| File | Meaning |
+| Table | Meaning |
 |---|---|
-| `pages.jsonl` | Every page ever fetched, for all categories: emails, title, links, validators, when, and who fetched it (see [Pages are scraped once](#pages-are-scraped-once)). Never rotated or deleted; a 304 revalidation renews a record's `fetchedAt` in place |
-| `pages.idx` | Hash index over `pages.jsonl` so it opens instantly. Derived: if deleted it is rebuilt from the pages (slow, once) |
-| `sites.jsonl` | One row per finished site of a list (category, list, generation, run, and the result: the site URL, final URL after redirects, business name, emails with names and where each was found, pages fetched, whether the browser was used, any error with its detail, and what is left to retry) |
-| `sites.idx` | Snapshot of where each current row is. Derived |
-| `run-history.jsonl` | Run and list start/end events with each summary |
-| `manifest.json` | Schema version and the ledger of what was imported from the old layout |
-| `locks/pages.lock` | Holds the PID of the run using the page store; **one scraping run at a time**. A second run stops with an error. A lock left by a process that no longer exists is taken over automatically |
-| `locks/<category>.<list>.lock` | The PID of the run working on that list |
+| `pages` | Every page ever fetched, for all categories: emails, title, links, validators, when, and who fetched it (see [Pages are scraped once](#pages-are-scraped-once)). One row per page, the newest copy wins; a 304 revalidation renews its time |
+| `site_results`, `site_emails` | One row per finished site of a list and generation (the site URL, final URL after redirects, business name, pages fetched, whether the browser was used, any error with its detail, what is left to retry) and its emails, with names and where each was found |
+| `runs`, `list_runs`, `output_runs` | Run history: each run's command line and options, each list's start and end with its summary, every filtered and unique list written |
+| `list_locks` | Which run is working on which list. Two runs can't process one list at once; a lock left by a process that no longer exists is taken over automatically |
+| `categories`, `lists` | The category folders and lists |
 
-Output and database files hold personal data, so new ones are created readable by their owner only (folders `0700`, files `0600`).
+SQLite runs in WAL mode, so reports and Prisma Studio (`npm run db:studio`) can read while a scrape writes, and several scraping runs can share the database. Pages are written in batches (every quarter second), so a crash can lose only the last moments of fetched pages, which are fetched again. The database holds personal data, so it is created readable by its owner only (folders `0700`, files `0600`). Back it up with `sqlite3 results/db/scraper.db ".backup copy.db"`.
 
-- **Interrupted runs resume automatically,** including interrupted `--force` re-scrapes. A list whose latest start has no end in the run history is interrupted: run the same command again (or a plain `npm run scrape`) and the sites already stored are skipped.
-- **A fresh re-scrape keeps the old results.** When a file with an existing output is scraped again (`--force`), it starts a new *generation* of the list's rows; the earlier generation stays in `sites.jsonl`, ignored.
-- **Outputs always use the current rules.** The CSV and summary re-apply the current email checks and name rules to every stored row, so after an update `--summary-only` cleans old outputs without re-scraping. Stored rows are never rewritten; a `--retry-*` run appends new rows (a site it will crawl again from scratch gets a `drop` row first, so an interrupted retry still redoes it), and rows it continues or re-crawls are kept until the retry's row supersedes them, so an interrupted retry loses nothing.
-- **Field names.** Records now use readable names (`pages.jsonl`: `version, pageKey, mode, fetchedAt, page`). Records written before 2026-11-07 used one-letter names (`v, k, m, a, d`) and are still read. `npm run db:upgrade` (`-- --dry-run` counts only) rewrites the files once into the readable names and drops page records a newer copy replaced; run it with no scrape running and keep a copy of `results/db/` first. The first run afterwards rebuilds `pages.idx` (slow once).
-- **Coming from the old layout** (`results/<category>/.cache`, `logs`, `emails`)? The first scrape imports it by itself, once; `npm run db:migrate` does the same on demand (`-- --dry-run` lists what it would import) and `npm run db:verify` checks that everything arrived. The old folders are only read, never changed or deleted by the import: remove them yourself once `db:verify` is happy (they were removed on this machine on 2026-11-07). Interrupted scrapes of the old layout resume where they stopped.
+- **Interrupted runs resume automatically,** including interrupted `--force` re-scrapes. A list whose latest `list_runs` row has no end is interrupted: run the same command again (or a plain `npm run scrape`) and the sites already stored are skipped.
+- **A fresh re-scrape keeps the old results.** When a file with an existing output is scraped again (`--force`), it starts a new *generation* of the list's rows; the earlier generation stays in the database, ignored.
+- **Outputs always use the current rules.** The CSV and summary re-apply the current email checks and name rules to every stored row, so after an update `--summary-only` cleans old outputs without re-scraping. Stored rows are not rewritten by that; a `--retry-*` run stores new rows (a site it will crawl again from scratch has its row dropped first, so an interrupted retry still redoes it), and rows it continues or re-crawls are kept until the retry's row replaces them, so an interrupted retry loses nothing.
+- **Schema changes** are Prisma migrations in `prisma/migrations/`; a run applies pending ones itself when it opens the database.
+- **Coming from the JSON-lines files** (`results/db/pages.jsonl`, `sites.jsonl`, `run-history.jsonl`, used until 2026-11)? Run `npm run db:import` once (no scrape running; it only reads those files and can be run again or interrupted) and then `npm run db:verify`, which compares every site result, every page and the list history with the old files. Remove the old files yourself once the verification is happy.
 
 ## How it works
 

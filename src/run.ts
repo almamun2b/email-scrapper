@@ -7,7 +7,7 @@ import type { LimitFunction } from 'p-limit';
 import { budgetRetry, planRetries, type RetryFlags } from './cache.js';
 import { CACHE_VERSION, mergeResults, resumeSite, scrapeSite, type CrawlOptions, type ResumeParts, type SiteResult } from './crawler.js';
 import type { Db } from './db/open.js';
-import { lockPid, pidAlive, writeFileAtomic } from './db/lock.js';
+import { writeFileAtomic } from './fs-atomic.js';
 import type { ListRef } from './db/sites-repo.js';
 import { filterRows, filterSummary, filterTag, type SuffixFilter } from './filter.js';
 import { readSites } from './input.js';
@@ -83,7 +83,7 @@ function reasonCode(error: string): string {
   return REASON_CODES.has(error) ? error : 'other';
 }
 
-/** Human-readable summary of one processed CSV; printed and recorded in the list's list.end event in results/db/run-history.jsonl. */
+/** Human-readable summary of one processed CSV; printed and recorded in the list's list.end event in the database (list_runs.summary). */
 export function describe(o: RunOptions): string {
   return `${o.maxPages || 'unlimited'} pages, ${o.browserPages} browser pages, depth ${o.maxDepth || 'unlimited'}, ${o.budgetMs / 60_000} min/site, ${o.concurrency} sites in parallel, ${o.pageConcurrency} page requests per site, ${o.hostConcurrency} per server, stored pages revalidated after ${o.revalidateDays} days${o.checkMx ? ', MX check' : ''}${o.ignoreRobotDisallow ? ', robots Disallow ignored' : ''}`;
 }
@@ -108,12 +108,12 @@ async function checkedResults(done: Map<string, SiteResult>, checkMx: boolean): 
 export const filteredPath = (layout: FileLayout, filter: SuffixFilter) => path.join(layout.filteredDir, `${layout.base}.${filterTag(filter)}.csv`);
 
 /** results/emails/<category>/filtered/<name>.<filter>.csv from a list's rows, with its summary recorded in the run history. */
-function writeFiltered(db: Db, layout: FileLayout, rows: Row[], filter: SuffixFilter): void {
+async function writeFiltered(db: Db, layout: FileLayout, rows: Row[], filter: SuffixFilter): Promise<void> {
   const { kept, dropped } = filterRows(rows, filter);
   const out = filteredPath(layout, filter);
   writeCsv(out, kept);
   const text = filterSummary(`${layout.id}.csv`, filter, rows.length, kept.length, dropped, path.relative(ROOT, out));
-  db.runs.append({ type: 'filter.end', run: runId, cat: layout.group, list: layout.base, csv: path.relative(ROOT, out), emails: rows.length, kept: kept.length, text });
+  await db.runs.append({ type: 'filter.end', run: runId, cat: layout.group, list: layout.base, csv: path.relative(ROOT, out), emails: rows.length, kept: kept.length, text });
   log.info({ output: path.relative(ROOT, out), emails: rows.length, kept: kept.length }, '\n' + text);
 }
 
@@ -125,13 +125,13 @@ export async function filterFile(db: Db, file: string, layout: FileLayout, opts:
   if (!opts.filter) return;
   const { group: cat, base: list } = layout;
   const rel = path.relative(ROOT, file);
-  if (db.runs.interrupted(cat, list)) {
+  if (await db.runs.interrupted(cat, list)) {
     log.warn({ input: rel }, `Skipping the filter for ${layout.id}: its last scrape was interrupted. Resume it first (re-run the scrape)`);
     return;
   }
-  const release = db.lockList(cat, list);
+  const release = await db.lockList(cat, list);
   try {
-    const stored = db.sites.loadList(cat, list);
+    const stored = await db.sites.loadList(cat, list);
     if (!stored.size) {
       log.warn({ input: rel }, `Skipping the filter for ${layout.id}: no stored results to filter`);
       return;
@@ -139,10 +139,10 @@ export async function filterFile(db: Db, file: string, layout: FileLayout, opts:
     const input = readSites(file);
     if (!input.sites.length) return;
     const { checked } = await checkedResults(stored, !!opts.checkMx);
-    loadDomainBusiness(db);
-    writeFiltered(db, layout, assignRows(input.sites, checked, input.names).rows, opts.filter);
+    await loadDomainBusiness(db);
+    await writeFiltered(db, layout, assignRows(input.sites, checked, input.names).rows, opts.filter);
   } finally {
-    release();
+    await release();
   }
 }
 
@@ -242,7 +242,7 @@ export async function processFile(db: Db, file: string, layout: FileLayout, opts
   const startedAt = Date.now();
   const { group: cat, base: list, outFile } = layout;
   const rel = (f: string) => path.relative(ROOT, f);
-  const interrupted = !!db.runs.interrupted(cat, list);
+  const interrupted = !!(await db.runs.interrupted(cat, list));
 
   if (summaryOnly) {
     if (interrupted && !includeInterrupted) {
@@ -250,13 +250,13 @@ export async function processFile(db: Db, file: string, layout: FileLayout, opts
       return;
     }
     if (interrupted) log.warn({ input: rel(file) }, `${layout.id}: its scrape was interrupted; rebuilding from the sites stored so far. It stays marked unfinished, so the next scrape resumes it`);
-    if (!db.sites.loadList(cat, list).size) {
+    if (!(await db.sites.loadList(cat, list)).size) {
       log.warn({ input: rel(file) }, `Skipping ${layout.id}: no stored results to rebuild from, so ${rel(outFile)} is left untouched`);
       return;
     }
   }
 
-  const release = db.lockList(cat, list);
+  const release = await db.lockList(cat, list);
   try {
     const input = readSites(file);
     const { sites } = input;
@@ -273,10 +273,10 @@ export async function processFile(db: Db, file: string, layout: FileLayout, opts
     const fresh = !summaryOnly && !retry && !newOnly && !interrupted && outputExists;
     const cutoff = fresh ? startedAt : startedAt - opts.revalidateDays * 86_400_000;
     const retried = retry ? [retry.failed && 'failed', retry.rateLimited && 'rate-limited', retry.budget && 'budget-queued', retry.capped && 'capped'].filter(Boolean) : [];
-    let who: ListRef = { cat, list, generation: db.generation(cat, list), run: runId };
+    let who: ListRef = { cat, list, generation: await db.generation(cat, list), run: runId };
     const crawlOpts: RunOptions = { ...opts };
     if (!summaryOnly) {
-      const begun = db.beginList({ cat, list, run: runId, mode: retried.length ? `retry ${retried.join(' + ')}` : newOnly ? 'new-only' : 'scrape', sites: sites.length, outputExists, keep: !!retry || newOnly });
+      const begun = await db.beginList({ cat, list, run: runId, mode: retried.length ? `retry ${retried.join(' + ')}` : newOnly ? 'new-only' : 'scrape', sites: sites.length, outputExists, keep: !!retry || newOnly });
       who = begun;
       if (begun.resumed) log.info({ generation: begun.generation }, `${layout.id}: resuming an interrupted scrape from its stored results`);
       if (begun.fresh) log.info({ generation: begun.generation }, `${layout.id}: scraping again; the earlier results stay in the database as generation ${begun.generation - 1}`);
@@ -286,7 +286,7 @@ export async function processFile(db: Db, file: string, layout: FileLayout, opts
       crawlOpts.pagesCutoff = cutoff;
       if (store.pages) log.info({ pages: store.pages }, `${layout.id}: ${store.pages} pages already scraped are reused unless older than ${fresh ? 'this run' : `${opts.revalidateDays} days`}`);
     }
-    const done = db.sites.loadList(cat, list, who.generation);
+    const done = await db.sites.loadList(cat, list, who.generation);
     // Re-crawled rows that had emails: kept as they were, plus any new emails the re-crawl finds (mergeResults).
     let previous = new Map<string, SiteResult>();
     const resumes = new Map<string, { prev: SiteResult; parts: ResumeParts }>();
@@ -297,7 +297,7 @@ export async function processFile(db: Db, file: string, layout: FileLayout, opts
       for (const site of [...plan.recrawl, ...plan.resume.keys()]) done.delete(site);
       // Rows being redone stay stored until their new row supersedes them (the latest row of a site wins), so an
       // interrupted retry loses nothing. Only failures with nothing found are dropped, to be scraped again.
-      for (const site of plan.recrawl) if (!previous.has(site)) db.sites.drop(who, site);
+      for (const site of plan.recrawl) if (!previous.has(site)) await db.sites.drop(who, site);
       log.info({ recrawl: plan.recrawl.size, resume: plan.resume.size }, `${layout.id}: retrying ${plan.recrawl.size + plan.resume.size} site(s): ${plan.recrawl.size} crawled again from the start, ${plan.resume.size} continued from where they stopped`);
     }
     log.info({ input: rel(file), sites: sites.length, stored: done.size }, `\n=== ${layout.id}: ${sites.length} sites (${done.size} stored) ===`);
@@ -321,7 +321,7 @@ export async function processFile(db: Db, file: string, layout: FileLayout, opts
             r = merged;
           }
           done.set(site, r);
-          db.sites.append(who, r);
+          await db.sites.append(who, r);
           n++;
           const ms = Date.now() - t0;
           const fields = { finalUrl: r.finalUrl, emails: r.emails.length, pages: r.pages, usedBrowser: r.usedBrowser, error: r.error, durationMs: ms };
@@ -336,7 +336,7 @@ export async function processFile(db: Db, file: string, layout: FileLayout, opts
 
     // Outputs use the current rules even for stored rows; the database keeps what was scraped.
     const { checked, mxDropped } = await checkedResults(done, !!opts.checkMx);
-    loadDomainBusiness(db);
+    await loadDomainBusiness(db);
     const assigned = assignRows(sites, checked, input.names);
     const { rows } = assigned;
     writeCsv(outFile, rows);
@@ -345,15 +345,15 @@ export async function processFile(db: Db, file: string, layout: FileLayout, opts
     log.info({ output: rel(outFile), emails: rows.length, withEmails, failed }, `=> ${rel(outFile)}: ${rows.length} emails from ${withEmails}/${sites.length} sites (${failed} failed/unreachable)`);
     const mode = summaryOnly ? 'summary rebuilt from stored results' : `${retried.length ? `retry ${retried.join(' + ')}` : 'scrape'}: ${describe(opts)}`;
     const summary = summarize(layout, sites, checked, assigned, mode, startedAt, mxDropped);
-    if (opts.filter) writeFiltered(db, layout, rows, opts.filter);
+    if (opts.filter) await writeFiltered(db, layout, rows, opts.filter);
     // The end of the list. A scrape cut off before this line is resumed by the next run.
     // A summary of an interrupted list leaves it interrupted (no list.end), so the next scrape still resumes it.
-    if (!(summaryOnly && interrupted)) db.runs.append({
+    if (!(summaryOnly && interrupted)) await db.runs.append({
       type: 'list.end', run: runId, cat, list, generation: who.generation, status: 'finished', mode: summaryOnly ? 'summary' : retried.length ? 'retry' : newOnly ? 'new-only' : 'scrape',
       durationMs: Date.now() - startedAt, csv: rel(outFile), counts: summary.counts, reasons: summary.reasons, text: summary.text,
     });
   } finally {
-    release();
+    await release();
   }
 }
 
@@ -367,7 +367,7 @@ function readRows(file: string): Row[] {
  * per-file CSVs and the database are left alone and nothing is scraped. `label` names the combined file; `cat` is
  * its category (null for a list spanning several).
  */
-export function writeUnique(db: Db, inputs: { id: string; file: string }[], label: string, outFile: string, cat: string | null, filter?: SuffixFilter): void {
+export async function writeUnique(db: Db, inputs: { id: string; file: string }[], label: string, outFile: string, cat: string | null, filter?: SuffixFilter): Promise<void> {
   const startedAt = Date.now();
   const files: { base: string; rows: Row[] }[] = [];
   const missing: string[] = [];
@@ -398,7 +398,7 @@ export function writeUnique(db: Db, inputs: { id: string; file: string }[], labe
     ...(top.length ? [`  Overlap  : ${top.map(([k, n]) => `${k} ${n}`).join('; ')}`] : []),
     '',
   ].join('\n') + filtered;
-  db.runs.append({ type: 'unique.end', run: runId, cat, label, csv: path.relative(ROOT, outFile), files: files.length, rowsRead: read, uniqueEmails: rows.length, text });
+  await db.runs.append({ type: 'unique.end', run: runId, cat, label, csv: path.relative(ROOT, outFile), files: files.length, rowsRead: read, uniqueEmails: rows.length, text });
   log.info({ output: path.relative(ROOT, outFile), files: files.length, rowsRead: read, uniqueEmails: rows.length }, '\n' + text);
 }
 
@@ -407,12 +407,12 @@ export function writeUnique(db: Db, inputs: { id: string; file: string }[], labe
  * With files: the files' own category if they share one (results/emails/<category>/unique/<label>.csv), else a cross-category
  * list in results/emails/unique/.
  */
-export function runUnique(db: Db, fileArgs: string[], filter?: SuffixFilter): void {
+export async function runUnique(db: Db, fileArgs: string[], filter?: SuffixFilter): Promise<void> {
   if (!fileArgs.length) {
     for (const [group, csvs] of findOutputs(OUT_DIR)) {
       const l = fileLayout(group, group);
       const inputs = csvs.map((file) => ({ id: path.basename(file, '.csv'), file }));
-      writeUnique(db, inputs, group, path.join(l.uniqueDir, `${group}.csv`), group, filter);
+      await writeUnique(db, inputs, group, path.join(l.uniqueDir, `${group}.csv`), group, filter);
     }
     return;
   }
@@ -426,19 +426,19 @@ export function runUnique(db: Db, fileArgs: string[], filter?: SuffixFilter): vo
   const label = uniqueLabel(uniq.map((i) => path.basename(i.file, '.csv')));
   if (groups.size === 1) {
     const l = fileLayout([...groups][0], label);
-    writeUnique(db, uniq, label, path.join(l.uniqueDir, `${label}.csv`), [...groups][0], filter);
+    await writeUnique(db, uniq, label, path.join(l.uniqueDir, `${label}.csv`), [...groups][0], filter);
   } else {
-    writeUnique(db, uniq, label, path.join(crossUniqueDir(), `${label}.csv`), null, filter);
+    await writeUnique(db, uniq, label, path.join(crossUniqueDir(), `${label}.csv`), null, filter);
   }
 }
 
 /** --dry-run: what processFile would do with one file. Reads the input and the database; writes nothing and takes no lock. */
-export function previewFile(db: Db, file: string, layout: FileLayout, retry: RetryFlags | null, summaryOnly: boolean, newOnly = false, filter?: SuffixFilter, includeInterrupted = false): string {
-  const text = previewBase(db, file, layout, retry, summaryOnly, newOnly, includeInterrupted);
+export async function previewFile(db: Db, file: string, layout: FileLayout, retry: RetryFlags | null, summaryOnly: boolean, newOnly = false, filter?: SuffixFilter, includeInterrupted = false): Promise<string> {
+  const text = await previewBase(db, file, layout, retry, summaryOnly, newOnly, includeInterrupted);
   return filter && !/would (be )?skipped?|would fail/.test(text) ? `${text}; then would write the filtered CSV ${path.relative(ROOT, filteredPath(layout, filter))}` : text;
 }
 
-function previewBase(db: Db, file: string, layout: FileLayout, retry: RetryFlags | null, summaryOnly: boolean, newOnly: boolean, includeInterrupted = false): string {
+async function previewBase(db: Db, file: string, layout: FileLayout, retry: RetryFlags | null, summaryOnly: boolean, newOnly: boolean, includeInterrupted = false): Promise<string> {
   const { group: cat, base: list } = layout;
   let input: ReturnType<typeof readSites>;
   try {
@@ -448,12 +448,12 @@ function previewBase(db: Db, file: string, layout: FileLayout, retry: RetryFlags
   }
   const n = input.sites.length;
   const skipped = input.invalid || input.duplicates ? ` (${input.invalid} invalid and ${input.duplicates} duplicate row(s) skipped)` : '';
-  const holder = lockPid(db.listLockFile(cat, list));
-  if (holder && pidAlive(holder)) return `${layout.id}: in use by another run (pid ${holder}); would be skipped`;
+  const holder = await db.lockHolder(cat, list);
+  if (holder) return `${layout.id}: in use by another run (pid ${holder}); would be skipped`;
   if (!n) return `${layout.id}: no websites in the input; would be skipped`;
-  const done = db.sites.loadList(cat, list);
+  const done = await db.sites.loadList(cat, list);
   const cached = input.sites.filter((s) => done.has(s)).length;
-  const interrupted = !!db.runs.interrupted(cat, list);
+  const interrupted = !!(await db.runs.interrupted(cat, list));
   const hasOutput = fs.existsSync(layout.outFile);
   if (summaryOnly) {
     if (interrupted && !includeInterrupted) return `${layout.id}: its last scrape was interrupted; would be skipped (resume it first, or --include-interrupted)`;
@@ -472,18 +472,12 @@ function previewBase(db: Db, file: string, layout: FileLayout, retry: RetryFlags
 }
 
 /** --dry-run: interrupted lists whose input list is gone, and locks left by runs that died. */
-export function staleState(db: Db, inputs: string[]): string[] {
+export async function staleState(db: Db, inputs: string[]): Promise<string[]> {
   const out: string[] = [];
   const known = new Set(inputs.map((f) => `${groupOf(f)}/${path.basename(f, path.extname(f))}`));
-  for (const { cat, list, start } of db.runs.interruptedLists()) {
+  for (const { cat, list, start } of await db.runs.interruptedLists()) {
     if (!known.has(`${cat}/${list}`)) out.push(`${cat}/${list}: an interrupted scrape (run ${start.run}) whose input list is gone (not under websites/)`);
   }
-  if (fs.existsSync(db.files.locksDir)) {
-    for (const f of fs.readdirSync(db.files.locksDir)) {
-      if (!f.endsWith('.lock')) continue;
-      const pid = lockPid(path.join(db.files.locksDir, f));
-      if (!pid || !pidAlive(pid)) out.push(`${path.relative(ROOT, path.join(db.files.locksDir, f))}: left by a run that is gone (pid ${pid || '?'}); the next run takes it over`);
-    }
-  }
+  for (const { list, pid } of await db.staleLocks()) out.push(`${list}: locked by a run that is gone (pid ${pid}); the next run takes it over`);
   return out;
 }

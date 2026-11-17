@@ -6,8 +6,9 @@ import { parse } from 'csv-parse/sync';
 import os from 'node:os';
 import path from 'node:path';
 import { budgetRetry, cappedRetry, failedRetry, planRetries, rateLimitedRetry } from '../src/cache.js';
-import { ensureTrailingNewline } from '../src/db/jsonl.js';
-import { acquireLock, LockedError, writeFileAtomic } from '../src/db/lock.js';
+import { LockedError } from '../src/db/locks.js';
+import { writeFileAtomic } from '../src/fs-atomic.js';
+import { events } from './helpers/db.js';
 import { Db } from '../src/db/open.js';
 import { BOOLEAN_FLAGS, DEFAULT_REVALIDATE_DAYS, INTEGER_FLAGS, NUMBER_FLAGS, OPTIONAL_NUMBER_FLAGS, parseArgs, rawFlag, retryOptions, skipReason, STRING_FLAGS, USAGE } from '../src/cli.js';
 import { setMxResolver, undeliverable } from '../src/mx.js';
@@ -160,23 +161,6 @@ test('readSites: counts invalid and duplicate rows; query strings stay distinct 
 
 // ---------- stored results (H3, M10, M11) ----------
 
-test('ensureTrailingNewline keeps the next append on its own line', () => {
-  const file = path.join(tmp(), 'x.jsonl');
-  ensureTrailingNewline(file); // missing file: no-op
-  assert.ok(!fs.existsSync(file));
-  fs.writeFileSync(file, '');
-  ensureTrailingNewline(file);
-  assert.equal(fs.readFileSync(file, 'utf8'), '');
-  const a = JSON.stringify(site('https://a.nz/'));
-  fs.writeFileSync(file, a); // cut off before its newline
-  ensureTrailingNewline(file);
-  ensureTrailingNewline(file); // already ends in \n: no-op
-  fs.appendFileSync(file, JSON.stringify(site('https://b.nz/')) + '\n');
-  const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
-  assert.equal(lines.length, 2);
-  for (const l of lines) JSON.parse(l);
-});
-
 test('retry predicates: failures, rate-limited pages and time-budget queues; robots blocks only under --ignore-robot-disallow (M10)', () => {
   const emails = [{ email: 'a@b.nz', name: null, link: 'x' }];
   const resume = (extra = {}) => ({ queued: [], limited: [], attempts: 5, ...extra });
@@ -218,17 +202,6 @@ test('planRetries: saved state is continued, rows without it are crawled again k
   assert.deepEqual(Object.fromEntries(limitedOnly.resume), { new: { budget: false, limited: true, capped: false } });
   // a v3 row with only rate-limited pages left is not picked by the budget retry
   assert.equal(planRetries(new Map([['x', site('x', { v: 3, emails, resume: { ...st, queued: [] } })]]), { failed: false, rateLimited: false, budget: true }).resume.size, 0);
-});
-
-test('acquireLock refuses a live holder and takes over a stale one (M11)', () => {
-  const lock = path.join(tmp(), 'x.lock');
-  fs.writeFileSync(lock, String(process.ppid)); // a live process that isn't us
-  assert.throws(() => acquireLock(lock), LockedError);
-  fs.writeFileSync(lock, '999999999'); // no such pid
-  const release = acquireLock(lock);
-  assert.equal(fs.readFileSync(lock, 'utf8'), String(process.pid));
-  release();
-  assert.ok(!fs.existsSync(lock));
 });
 
 // ---------- output (M7) ----------
@@ -330,7 +303,7 @@ test('uniqueRows keeps each email once across files, first file wins, case-insen
   assert.deepEqual(Object.fromEntries(overlaps), { 'au.b ← au.a': 1, 'au.c ← au.a': 1, 'au.c ← au.b': 1 });
 });
 
-test('writeUnique combines the output CSVs into emails/<category>/unique/, first file wins, and records it in the run history', () => {
+test('writeUnique combines the output CSVs into emails/<category>/unique/, first file wins, and records it in the run history', async () => {
   const out = path.join(tmp(), 'results');
   const a = fileLayout('dealers', 'a', out);
   const b = fileLayout('dealers', 'b', out);
@@ -339,20 +312,18 @@ test('writeUnique combines the output CSVs into emails/<category>/unique/, first
   put(b.outFile, 'name,email,website,link\nB,info@b.com.au,https://b.com.au/,l\nC,help@b.com.au,https://b.com.au/,l\n');
   const target = path.join(a.uniqueDir, 'dealers.csv');
   assert.equal(path.dirname(target), path.join(out, 'emails', 'dealers', 'unique'));
-  const db = new Db(out);
-  writeUnique(db, [{ id: 'a', file: a.outFile }, { id: 'b', file: b.outFile }], 'dealers', target, 'dealers');
+  const db = await Db.open(out);
+  await writeUnique(db, [{ id: 'a', file: a.outFile }, { id: 'b', file: b.outFile }], 'dealers', target, 'dealers');
   const rows = parse(fs.readFileSync(target, 'utf8'), { columns: true }) as Record<string, string>[];
   assert.deepEqual(rows.map((r) => [r.name, r.email, r.website]), [
     ['A', 'sales@a.com.au', 'https://a.com.au/'],
     ['Y', 'info@b.com.au', 'https://a.com.au/'],
     ['C', 'help@b.com.au', 'https://b.com.au/'],
   ]);
-  const events: Record<string, string>[] = [];
-  db.runs.scan((e) => events.push(e as Record<string, string>));
-  const summary = events.find((e) => e.type === 'unique.end')!.text;
+  const summary = (await events(db, 'unique.end'))[0].text as string;
   assert.doesNotMatch(summary, /Shared/);
   assert.match(summary, /Rows {5}: 4 read, 1 duplicate\(s\) removed/);
-  db.close();
+  await db.close();
 });
 
 test('uniqueLabel names the combined file after the shared prefix', () => {
@@ -432,9 +403,9 @@ test('processFile --summary-only: credited rows, input names and failure details
     { email: 'complaints@myfordfinance.com.au', name: null, link: `https://${h}/privacy` },
     { email: `sales@${h}`, name: null, link: `https://${h}/contact` },
   ] });
-  const db = new Db(out);
+  const db = await Db.open(out);
   const who = { cat: 'dealers', list: 'list', generation: 1, run: 'test' };
-  for (const r of [dealer('a.com.au'), dealer('b.com.au'), dealer('c.com.au'), site('https://dead.com.au/', { pages: 0, error: 'unreachable', errorDetail: 'dns' })]) db.sites.append(who, r);
+  for (const r of [dealer('a.com.au'), dealer('b.com.au'), dealer('c.com.au'), site('https://dead.com.au/', { pages: 0, error: 'unreachable', errorDetail: 'dns' })]) await db.sites.append(who, r);
   const opts = { ...DEFAULT_OPTIONS, concurrency: 1, hostConcurrency: 1, revalidateDays: 30 };
   await processFile(db, input, layout, opts, null, true);
   const rows = parse(fs.readFileSync(layout.outFile, 'utf8'), { columns: true }) as Record<string, string>[];
@@ -442,8 +413,7 @@ test('processFile --summary-only: credited rows, input names and failure details
     ['Myfordfinance - Complaints', 'complaints@myfordfinance.com.au'], ['Alpha Motors - Sales', 'sales@a.com.au'], ['Beta Motors - Sales', 'sales@b.com.au'], ['Gamma Motors - Sales', 'sales@c.com.au'],
   ]);
   assert.deepEqual(fs.readdirSync(out).sort(), ['db', 'emails'], 'only the database and the output tree, no cache or log folders');
-  const end = [] as Record<string, any>[];
-  db.runs.scan((e) => { if (e.type === 'list.end') end.push(e); });
+  const end = await events(db, 'list.end');
   assert.equal(end.length, 1);
   assert.equal(end[0].list, 'list');
   assert.equal(end[0].counts.uniqueEmails, 4);
@@ -451,7 +421,7 @@ test('processFile --summary-only: credited rows, input names and failure details
   assert.doesNotMatch(end[0].text, /Shared/);
   assert.match(end[0].text, /Failures : unreachable=1 \(dns=1\)/);
   assert.match(end[0].text, /dead\.com\.au \[unreachable: dns\]/);
-  db.close();
+  await db.close();
 });
 
 test('--summary-only skips an interrupted list unless --include-interrupted, which rebuilds it and leaves it interrupted', async () => {
@@ -460,19 +430,19 @@ test('--summary-only skips an interrupted list unless --include-interrupted, whi
   fs.writeFileSync(input, 'name,website\nAlpha Motors,a.com.au\n');
   const out = path.join(dir, 'results');
   const layout = fileLayout('dealers', 'list', out);
-  const db = new Db(out);
-  const begun = db.beginList({ cat: 'dealers', list: 'list', run: 'r1', mode: 'scrape', sites: 1, outputExists: false, keep: false });
-  db.sites.append(begun, site('https://a.com.au/', { business: 'Home', emails: [{ email: 'sales@a.com.au', name: null, link: 'https://a.com.au/contact' }] }));
-  assert.ok(db.runs.interrupted('dealers', 'list'));
+  const db = await Db.open(out);
+  const begun = (await db.beginList({ cat: 'dealers', list: 'list', run: 'r1', mode: 'scrape', sites: 1, outputExists: false, keep: false }));
+  await db.sites.append(begun, site('https://a.com.au/', { business: 'Home', emails: [{ email: 'sales@a.com.au', name: null, link: 'https://a.com.au/contact' }] }));
+  assert.ok((await db.runs.interrupted('dealers', 'list')));
   const opts = { ...DEFAULT_OPTIONS, concurrency: 1, hostConcurrency: 1, revalidateDays: 30 };
   await processFile(db, input, layout, opts, null, true);
   assert.equal(fs.existsSync(layout.outFile), false, 'skipped');
   await processFile(db, input, layout, opts, null, true, false, true);
   const rows = parse(fs.readFileSync(layout.outFile, 'utf8'), { columns: true }) as Record<string, string>[];
   assert.deepEqual(rows.map((r) => [r.name, r.email]), [['Alpha Motors - Sales', 'sales@a.com.au']]);
-  assert.ok(db.runs.interrupted('dealers', 'list'), 'still resumable');
+  assert.ok((await db.runs.interrupted('dealers', 'list')), 'still resumable');
   assert.ok(parseArgs(['--summary-only', '--include-interrupted']).flags.has('include-interrupted'));
-  db.close();
+  await db.close();
 });
 
 test('--retry-capped needs a higher --max-pages, and picks only rows stopped by the page cap (F4)', () => {
@@ -514,47 +484,51 @@ test('--check-mx drops only domains DNS says cannot receive mail (F3)', async ()
   }
 });
 
-test('--dry-run describes each file without writing anything (F2)', () => {
+test('--dry-run describes each file without writing anything (F2)', async () => {
   const dir = tmp();
   const input = path.join(dir, 'websites', 'clinics', 'list.csv');
   fs.mkdirSync(path.dirname(input), { recursive: true });
   fs.writeFileSync(input, 'website\na.nz\nb.nz\nc.nz\n');
   const out = path.join(dir, 'results');
   const layout = fileLayout('clinics', 'list', out);
-  const writer = new Db(out);
+  const early = await Db.open(out, { readOnly: true }); // no database yet: an empty one stands in and nothing is created
+  assert.equal(await previewFile(early, input, layout, null, false), 'clinics/list: would scrape 3 sites');
+  await early.close();
+  assert.ok(!fs.existsSync(path.join(out, 'db')), 'a read-only database creates nothing under results/');
+  const writer = await Db.open(out);
   const who = { cat: 'clinics', list: 'list', generation: 1, run: 'test' };
-  const db = new Db(out, { readOnly: true });
-  assert.equal(previewFile(db, input, layout, null, false), 'clinics/list: would scrape 3 sites');
-  writer.sites.append(who, site('https://a.nz/', { emails: [{ email: 'x@a.nz', name: null, link: 'l' }] }));
-  writer.sites.append(who, site('https://b.nz/', { error: 'unreachable' }));
-  writer.runs.append({ type: 'list.start', run: 'test', cat: 'clinics', list: 'list', generation: 1 }); // a run that died before list.end
-  assert.match(previewFile(db, input, layout, null, false), /resume an interrupted scrape: 2 of 3 sites stored, 1 to scrape/);
-  assert.match(previewFile(db, input, layout, { failed: true, rateLimited: false, budget: false }, false), /re-crawl 1 and continue 0 of 3 sites, and scrape 1 not scraped yet/);
-  assert.match(previewFile(db, input, layout, null, true), /interrupted; would be skipped/);
-  writer.runs.append({ type: 'list.end', run: 'test', cat: 'clinics', list: 'list', generation: 1, status: 'finished' });
+  const db = await Db.open(out, { readOnly: true });
+  assert.equal((await previewFile(db, input, layout, null, false)), 'clinics/list: would scrape 3 sites');
+  await writer.sites.append(who, site('https://a.nz/', { emails: [{ email: 'x@a.nz', name: null, link: 'l' }] }));
+  await writer.sites.append(who, site('https://b.nz/', { error: 'unreachable' }));
+  await writer.runs.append({ type: 'list.start', run: 'test', cat: 'clinics', list: 'list', generation: 1 }); // a run that died before list.end
+  assert.match((await previewFile(db, input, layout, null, false)), /resume an interrupted scrape: 2 of 3 sites stored, 1 to scrape/);
+  assert.match((await previewFile(db, input, layout, { failed: true, rateLimited: false, budget: false }, false)), /re-crawl 1 and continue 0 of 3 sites, and scrape 1 not scraped yet/);
+  assert.match((await previewFile(db, input, layout, null, true)), /interrupted; would be skipped/);
+  await writer.runs.append({ type: 'list.end', run: 'test', cat: 'clinics', list: 'list', generation: 1, status: 'finished' });
   fs.mkdirSync(layout.emailsDir, { recursive: true });
   fs.writeFileSync(layout.outFile, 'name,email,website,link\n');
-  assert.match(previewFile(db, input, layout, null, false), /would scrape all 3 sites again/);
-  assert.match(previewFile(db, input, layout, null, false, true), /would scrape 1 new sites; 2 stored sites reused/);
-  writer.sites.append(who, site('https://c.nz/'));
-  assert.match(previewFile(db, input, layout, null, false, true), /nothing new \(all 3 sites stored\)/);
-  assert.deepEqual(fs.readdirSync(path.join(out, 'db')).sort(), ['locks', 'manifest.json', 'run-history.jsonl', 'sites.jsonl'], 'the read-only database wrote nothing of its own');
+  assert.match((await previewFile(db, input, layout, null, false)), /would scrape all 3 sites again/);
+  assert.match((await previewFile(db, input, layout, null, false, true)), /would scrape 1 new sites; 2 stored sites reused/);
+  await writer.sites.append(who, site('https://c.nz/'));
+  assert.match((await previewFile(db, input, layout, null, false, true)), /nothing new \(all 3 sites stored\)/);
 
-  writer.runs.append({ type: 'list.start', run: 'test', cat: 'clinics', list: 'gone', generation: 1 });
-  fs.writeFileSync(path.join(writer.files.locksDir, 'clinics.list.lock'), '999999999');
-  const stale = staleState(db, [input]);
+  await writer.runs.append({ type: 'list.start', run: 'test', cat: 'clinics', list: 'gone', generation: 1 });
+  const listId = await writer.lists.ensure('clinics', 'list');
+  await writer.prisma.$executeRaw`INSERT INTO list_locks (list_id, run_id, pid, hostname, acquired_at) VALUES (${listId}, 'dead', ${999999999}, ${os.hostname()}, ${Date.now()})`; // left by a run that is gone
+  const stale = (await staleState(db, [input]));
   assert.equal(stale.length, 2);
   assert.match(stale.join('\n'), /clinics\/gone: an interrupted scrape .* whose input list is gone/);
-  assert.match(stale.join('\n'), /clinics\.list\.lock: left by a run that is gone/);
-  db.close();
-  writer.close();
+  assert.match(stale.join('\n'), /clinics\/list: locked by a run that is gone \(pid 999999999\)/);
+  await db.close();
+  await writer.close();
 });
 
 // ---------- pages are scraped once, whatever the category ----------
 
 const listOpts = { ...DEFAULT_OPTIONS, browserPages: 0, budgetMs: 30_000, concurrency: 1, hostConcurrency: 1, revalidateDays: 30 };
 const rowsOf = (file: string) => (parse(fs.readFileSync(file, 'utf8'), { columns: true }) as Record<string, string>[]).map((r) => r.email);
-const listEnds = (db: Db) => { const ends: Record<string, any>[] = []; db.runs.scan((e) => { if (e.type === 'list.end') ends.push(e); }); return ends; };
+const listEnds = (db: Db) => events(db, 'list.end');
 
 test('every list shares the pages already scraped, in any category', async () => {
   const s = await startServer({
@@ -565,7 +539,7 @@ test('every list shares the pages already scraped, in any category', async () =>
   });
   const dir = tmp();
   const out = path.join(dir, 'results');
-  let db = new Db(out);
+  let db = await Db.open(out);
   try {
     const write = (name: string, sites: string[]) => {
       const f = path.join(dir, `${name}.csv`);
@@ -576,33 +550,32 @@ test('every list shares the pages already scraped, in any category', async () =>
 
     await processFile(db, write('one', ['/a']), one, listOpts, null);
     assert.equal(s.hits.filter((h) => h === '/contact').length, 1);
-    assert.equal(fs.statSync(db.files.pages).mode & 0o777, 0o600, 'it holds personal data');
-    assert.equal(fs.statSync(db.files.sites).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(db.files.sqlite).mode & 0o777, 0o600, 'it holds personal data');
 
     // a second list of the category, with a tracking param on the link: nothing is requested for the page again
     await processFile(db, write('two', ['/b', '/c']), two, listOpts, null);
     assert.equal(s.hits.filter((h) => h.startsWith('/contact')).length, 1);
     assert.deepEqual(rowsOf(two.outFile), ['info@acme.co.nz']);
-    assert.match(listEnds(db).find((e) => e.list === 'two')!.text, /Crawl {4}: 2 pages fetched \+ 2 reused/);
-    db.close();
+    assert.match((await listEnds(db)).find((e) => e.list === 'two')!.text, /Crawl {4}: 2 pages fetched \+ 2 reused/);
+    await db.close();
 
     // the next run still knows them (a list that grew)
-    db = new Db(out);
+    db = await Db.open(out);
     await processFile(db, write('two', ['/b', '/c', '/a']), two, listOpts, null, false, true);
     assert.equal(s.hits.filter((h) => h.startsWith('/contact')).length, 1);
-    db.close();
+    await db.close();
 
     // another category reuses them too: the page is in the one store
-    db = new Db(out);
+    db = await Db.open(out);
     await processFile(db, write('one', ['/a']), other, listOpts, null);
     assert.equal(s.hits.filter((h) => h === '/contact').length, 1, 'a page is fetched once, whatever the category');
     assert.deepEqual(rowsOf(other.outFile), ['info@acme.co.nz']);
-    const stored = db.pages.getRecord('http', new URL(s.url).host + '/contact');
+    const stored = await db.pages.getRecord('http', new URL(s.url).host + '/contact');
     assert.ok(stored);
-    const first = fs.readFileSync(db.files.pages, 'utf8').split('\n').map((l) => l && JSON.parse(l)).find((l) => l.pageKey?.endsWith('/contact'));
-    assert.deepEqual([first.cat, first.list, first.site, first.mode], ['clinics', 'one', s.url + '/a', 'http'], 'the page says who fetched it');
+    const first = await db.prisma.page.findFirstOrThrow({ where: { pageKey: { endsWith: '/contact' } }, include: { list: { include: { category: true } } } });
+    assert.deepEqual([first.list?.category.name, first.list?.name, first.site, first.mode], ['clinics', 'one', s.url + '/a', 'http'], 'the page says who fetched it');
   } finally {
-    db.close();
+    await db.close();
     await s.close();
   }
 });
@@ -627,7 +600,7 @@ test('--parallel-files: two lists share one site pool, so a slot held by one lis
   });
   const dir = tmp();
   const out = path.join(dir, 'results');
-  const db = new Db(out);
+  const db = await Db.open(out);
   try {
     const a = writeList(dir, 'slow-list', [`${s.url}/slow`]);
     const b = writeList(dir, 'fast-list', [`${s.url}/fast`]);
@@ -641,7 +614,7 @@ test('--parallel-files: two lists share one site pool, so a slot held by one lis
     assert.deepEqual(rowsOf(fileLayout('clinics', 'slow-list', out).outFile), ['slow@acme.co.nz']);
     assert.deepEqual(rowsOf(fileLayout('clinics', 'fast-list', out).outFile), ['fast@acme.co.nz']);
   } finally {
-    db.close();
+    await db.close();
     await s.close();
   }
 });
@@ -656,7 +629,7 @@ test('--parallel-files: a list is scraped while another list still waits on its 
   });
   const dir = tmp();
   const out = path.join(dir, 'results');
-  const db = new Db(out);
+  const db = await Db.open(out);
   try {
     const a = writeList(dir, 'slow-list', [`${s.url}/slow`]);
     const b = writeList(dir, 'fast-list', [`${s.url}/b1`, `${s.url}/b2`]);
@@ -670,7 +643,7 @@ test('--parallel-files: a list is scraped while another list still waits on its 
     const emails = rowsOf(fileLayout('clinics', 'fast-list', out).outFile).sort();
     assert.deepEqual(emails, ['b1@acme.co.nz', 'b2@acme.co.nz']);
   } finally {
-    db.close();
+    await db.close();
     await s.close();
   }
 });
@@ -683,8 +656,8 @@ test('a fresh re-scrape and --revalidate ask for stored pages again, with their 
   });
   const dir = tmp();
   const out = path.join(dir, 'results');
-  let db = new Db(out);
-  const reopen = () => { db.close(); db = new Db(out); };
+  let db = await Db.open(out);
+  const reopen = async () => { await db.close(); db = await Db.open(out); };
   try {
     const input = path.join(dir, 'list.csv');
     const sites = (n: number) => fs.writeFileSync(input, `website\n${['/a', '/a2', '/a3'].slice(0, n).map((x) => s.url + x).join('\n')}\n`);
@@ -693,27 +666,25 @@ test('a fresh re-scrape and --revalidate ask for stored pages again, with their 
 
     sites(1);
     await processFile(db, input, layout, listOpts, null);
-    reopen();
+    await reopen();
     sites(2);
     await processFile(db, input, layout, listOpts, null, false, true); // the list grew; the stored page is still fresh
-    reopen();
+    await reopen();
     assert.equal(asks().length, 1);
 
     sites(3);
     await processFile(db, input, layout, { ...listOpts, revalidateDays: 0 }, null, false, true);
-    reopen();
+    await reopen();
     assert.deepEqual(asks(), [['/contact', undefined], ['/contact', '"v1"']], '--revalidate: asked again, conditionally');
 
-    const sizeBefore = fs.statSync(db.files.pages).size;
     await processFile(db, input, layout, listOpts, null); // output exists, so this is a fresh re-scrape of all three sites
-    reopen();
+    await reopen();
     assert.equal(asks().length, 3, 'a fresh re-scrape asks again, once, and the other sites use that answer');
-    assert.ok(fs.statSync(db.files.pages).size > sizeBefore, 'older lines are kept, never rewritten');
     assert.deepEqual(rowsOf(layout.outFile), ['info@acme.co.nz']);
-    assert.equal(db.sites.generation('clinics', 'list'), 2, 'the fresh re-scrape is a new generation; the first stays in the file');
-    assert.equal(db.sites.loadList('clinics', 'list', 1).size, 3);
+    assert.equal((await db.sites.generation('clinics', 'list')), 2, 'the fresh re-scrape is a new generation; the first stays in the database');
+    assert.equal((await db.sites.loadList('clinics', 'list', 1)).size, 3);
   } finally {
-    db.close();
+    await db.close();
     await s.close();
   }
 });
@@ -727,21 +698,21 @@ test('a run that dies mid-list is resumed by the next one, which scrapes only th
   const layout = fileLayout('clinics', 'list', out);
   try {
     // the first run stored one site, then died: no list.end, no CSV
-    let db = new Db(out);
-    const begun = db.beginList({ cat: 'clinics', list: 'list', run: 'dead', mode: 'scrape', sites: 3, outputExists: false, keep: false });
-    db.sites.append(begun, site(s.url + '/a', { emails: [{ email: 'a@acme.co.nz', name: null, link: s.url + '/a' }] }));
-    db.close();
+    let db = await Db.open(out);
+    const begun = (await db.beginList({ cat: 'clinics', list: 'list', run: 'dead', mode: 'scrape', sites: 3, outputExists: false, keep: false }));
+    await db.sites.append(begun, site(s.url + '/a', { emails: [{ email: 'a@acme.co.nz', name: null, link: s.url + '/a' }] }));
+    await db.close();
 
-    db = new Db(out);
-    assert.ok(db.runs.interrupted('clinics', 'list'));
-    assert.match(previewFile(db, input, layout, null, false), /resume an interrupted scrape: 1 of 3 sites stored, 2 to scrape/);
+    db = await Db.open(out);
+    assert.ok((await db.runs.interrupted('clinics', 'list')));
+    assert.match((await previewFile(db, input, layout, null, false)), /resume an interrupted scrape: 1 of 3 sites stored, 2 to scrape/);
     await processFile(db, input, layout, listOpts, null);
-    assert.ok(!db.runs.interrupted('clinics', 'list'), 'now it has ended');
+    assert.ok(!(await db.runs.interrupted('clinics', 'list')), 'now it has ended');
     assert.equal(s.hits.filter((h) => h === '/a').length, 0, 'the stored site was not crawled again');
     assert.deepEqual(rowsOf(layout.outFile).sort(), ['a@acme.co.nz', 'b@acme.co.nz', 'c@acme.co.nz']);
-    assert.equal(db.sites.generation('clinics', 'list'), 1);
-    assert.equal(listEnds(db).length, 1);
-    db.close();
+    assert.equal((await db.sites.generation('clinics', 'list')), 1);
+    assert.equal((await listEnds(db)).length, 1);
+    await db.close();
   } finally {
     await s.close();
   }
@@ -754,35 +725,43 @@ test('a retry drops failed sites it will crawl again, so an interrupted retry st
   const input = path.join(dir, 'list.csv');
   fs.writeFileSync(input, `website\n${s.url}/ok\n${s.url}/missing\n`);
   const layout = fileLayout('clinics', 'list', out);
-  const db = new Db(out);
+  const db = await Db.open(out);
   try {
     await processFile(db, input, layout, listOpts, null);
-    const g = db.sites.generation('clinics', 'list');
-    assert.equal(db.sites.loadList('clinics', 'list', g).size, 2);
-    const failed = [...db.sites.loadList('clinics', 'list', g).values()].filter((r) => r.error);
+    const g = (await db.sites.generation('clinics', 'list'));
+    assert.equal((await db.sites.loadList('clinics', 'list', g)).size, 2);
+    const failed = [...(await db.sites.loadList('clinics', 'list', g)).values()].filter((r) => r.error);
     assert.equal(failed.length, 1, 'the missing page is a failed site');
     await processFile(db, input, layout, listOpts, { failed: true, rateLimited: false, budget: false }, false, false);
-    assert.equal(db.sites.generation('clinics', 'list'), g, 'a retry builds on the current generation');
-    const end = listEnds(db);
+    assert.equal((await db.sites.generation('clinics', 'list')), g, 'a retry builds on the current generation');
+    const end = (await listEnds(db));
     assert.equal(end.length, 2);
     assert.match(end[1].mode, /retry/);
   } finally {
-    db.close();
+    await db.close();
     await s.close();
   }
 });
 
-test('the page store has one writer: a database whose pages are held by another live run is not scraped', async () => {
+test('a list held by another live run is not processed, and a lock left by a dead run is taken over', async () => {
   const dir = tmp();
   const input = path.join(dir, 'list.csv');
   fs.writeFileSync(input, 'website\nhttps://example.com/\n');
   const out = path.join(dir, 'results');
   const layout = fileLayout('clinics', 'list', out);
-  const db = new Db(out);
-  fs.writeFileSync(path.join(db.files.locksDir, 'pages.lock'), String(process.ppid)); // a live process that is not this one
+  const db = await Db.open(out);
+  const listId = await db.lists.ensure('clinics', 'list');
+  const lock = (pid: number) => db.prisma.$executeRaw`INSERT OR REPLACE INTO list_locks (list_id, run_id, pid, hostname, acquired_at) VALUES (${listId}, 'other', ${pid}, ${os.hostname()}, ${Date.now()})`;
   try {
+    await lock(process.ppid); // a live process that is not this one
     await assert.rejects(processFile(db, input, layout, listOpts, null), LockedError);
+    assert.equal(await db.lockHolder('clinics', 'list'), process.ppid);
+    await lock(999999999); // no such process
+    const release = await db.lockList('clinics', 'list');
+    
+    await release();
+    assert.equal((await db.prisma.listLock.count()), 0);
   } finally {
-    db.close();
+    await db.close();
   }
 });

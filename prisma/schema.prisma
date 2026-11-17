@@ -1,0 +1,208 @@
+// The scraper's database: pages, site results and run history. See docs/db-schema.md.
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+  runtime             = "nodejs"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+enum PageMode {
+  http // fetched with plain HTTP
+  browser // rendered by Chromium (never stands in for http)
+}
+
+model Category {
+  id    Int    @id @default(autoincrement())
+  name  String @unique
+  lists List[]
+
+  @@map("categories")
+}
+
+model List {
+  id         Int      @id @default(autoincrement())
+  categoryId Int      @map("category_id")
+  name       String
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  category Category        @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  results  SiteResult[]
+  runs     ListRun[]
+  outputs  OutputRun[]
+  pages    Page[]
+  lock     ListLock?
+
+  @@unique([categoryId, name])
+  @@map("lists")
+}
+
+model Run {
+  id         String    @id // the run id (8 hex chars); `legacy` for history imported from the old logs
+  pid        Int?
+  argv       Json?
+  options    Json?
+  node       String?
+  startedAt  DateTime  @map("started_at")
+  endedAt    DateTime? @map("ended_at")
+  durationMs Int?      @map("duration_ms")
+  failedFiles Int?     @map("failed_files")
+
+  listRuns ListRun[]
+  outputs  OutputRun[]
+
+  @@map("runs")
+}
+
+// One processing of a list by a run (list.start / list.end). The list is interrupted when its latest ListRun has no endedAt.
+model ListRun {
+  id         Int       @id @default(autoincrement())
+  runId      String    @map("run_id")
+  listId     Int       @map("list_id")
+  generation Int
+  mode       String?
+  sites      Int?
+  resumed    Boolean   @default(false)
+  fresh      Boolean   @default(false)
+  startedAt  DateTime  @map("started_at")
+  endedAt    DateTime? @map("ended_at")
+  status     String?
+  endMode    String?   @map("end_mode")
+  durationMs Int?      @map("duration_ms")
+  csv        String?
+  counts     Json?
+  reasons    Json?
+  summary    String? // the human summary block
+  legacy     Boolean   @default(false)
+
+  run  Run  @relation(fields: [runId], references: [id], onDelete: Cascade)
+  list List @relation(fields: [listId], references: [id], onDelete: Cascade)
+
+  @@index([listId, startedAt])
+  @@index([runId])
+  @@map("list_runs")
+}
+
+// filter.end and unique.end events.
+model OutputRun {
+  id           Int      @id @default(autoincrement())
+  runId        String   @map("run_id")
+  kind         String // 'filter' | 'unique'
+  listId       Int?     @map("list_id")
+  categoryName String?  @map("category_name")
+  label        String?
+  csv          String?
+  stats        Json?
+  summary      String?
+  createdAt    DateTime @map("created_at")
+
+  run  Run   @relation(fields: [runId], references: [id], onDelete: Cascade)
+  list List? @relation(fields: [listId], references: [id], onDelete: SetNull)
+
+  @@index([runId])
+  @@map("output_runs")
+}
+
+// Every fetched page, once, whatever the category. The newest copy of a (mode, pageKey) wins.
+model Page {
+  id           Int      @id @default(autoincrement())
+  mode         PageMode
+  pageKey      String   @map("page_key")
+  host         String
+  fetchedAt    DateTime @map("fetched_at")
+  gone         Boolean  @default(false) // a known 404/410
+  url          String?
+  title        String?
+  etag         String?
+  lastModified String?  @map("last_modified")
+  emails       Json?
+  links        Bytes? // zstd-compressed JSON array of crawlable links
+  listId       Int?     @map("list_id")
+  site         String?
+  runId        String?  @map("run_id")
+
+  list List? @relation(fields: [listId], references: [id], onDelete: SetNull)
+
+  @@unique([mode, pageKey])
+  @@index([host])
+  @@index([listId])
+  @@map("pages")
+}
+
+// The result of one site in one generation of one list.
+model SiteResult {
+  id            Int      @id @default(autoincrement())
+  listId        Int      @map("list_id")
+  generation    Int
+  site          String
+  run           String
+  writtenAt     DateTime @map("written_at")
+  schemaVersion Int?     @map("schema_version")
+  finalUrl      String   @map("final_url")
+  business      String
+  pages         Int
+  reused        Int?
+  usedBrowser   Boolean  @map("used_browser")
+  rateLimited   Int?     @map("rate_limited")
+  budgetQueued  Int?     @map("budget_queued")
+  capQueued     Int?     @map("cap_queued")
+  error         String?
+  errorDetail   String?  @map("error_detail")
+  emailCount    Int      @default(0) @map("email_count")
+  resume        Bytes? // zstd-compressed JSON of ResumeState
+  extra         Json? // any SiteResult field this schema has no column for (old rows)
+
+  list   List         @relation(fields: [listId], references: [id], onDelete: Cascade)
+  emails SiteEmail[]
+
+  @@unique([listId, generation, site])
+  @@index([listId, generation])
+  @@index([error])
+  @@map("site_results")
+}
+
+model SiteEmail {
+  siteResultId Int     @map("site_result_id")
+  position     Int
+  email        String
+  name         String?
+  link         String
+  pageTitle    String? @map("page_title")
+  source       String?
+  nameFrom     String? @map("name_from")
+
+  siteResult SiteResult @relation(fields: [siteResultId], references: [id], onDelete: Cascade)
+
+  @@id([siteResultId, position])
+  @@index([email])
+  @@map("site_emails")
+}
+
+// Stops two runs processing one list at once (replaces the PID files).
+model ListLock {
+  listId     Int      @id @map("list_id")
+  runId      String   @map("run_id")
+  pid        Int
+  hostname   String
+  acquiredAt DateTime @map("acquired_at")
+
+  list List @relation(fields: [listId], references: [id], onDelete: Cascade)
+
+  @@map("list_locks")
+}
+
+// Which JSONL files were imported, and how far (resumable import).
+model ImportSource {
+  path       String    @id
+  size       BigInt
+  mtimeMs    BigInt    @map("mtime_ms")
+  offset     BigInt    @default(0)
+  rows       Int       @default(0)
+  finishedAt DateTime? @map("finished_at")
+
+  @@map("import_sources")
+}
