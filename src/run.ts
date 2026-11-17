@@ -300,7 +300,7 @@ export async function processFile(db: Db, file: string, layout: FileLayout, opts
       for (const site of plan.recrawl) if (!previous.has(site)) await db.sites.drop(who, site);
       log.info({ recrawl: plan.recrawl.size, resume: plan.resume.size }, `${layout.id}: retrying ${plan.recrawl.size + plan.resume.size} site(s): ${plan.recrawl.size} crawled again from the start, ${plan.resume.size} continued from where they stopped`);
     }
-    log.info({ input: rel(file), sites: sites.length, stored: done.size }, `\n=== ${layout.id}: ${sites.length} sites (${done.size} stored) ===`);
+    log.info({ input: rel(file), sites: sites.length, stored: done.size }, `=== ${layout.id}: ${sites.length} sites (${done.size} stored) ===`);
     if (newOnly && !summaryOnly) log.info({ new: sites.filter((s) => !done.has(s)).length }, `${layout.id}: --new-only: ${sites.filter((s) => !done.has(s)).length} new site(s) to scrape, the stored ones are kept`);
 
     let n = sites.filter((s) => done.has(s)).length;
