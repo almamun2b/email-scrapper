@@ -8,6 +8,7 @@ import { LIST_FLAGS, parseArgs, suffixFilter, USAGE } from '../src/cli.js';
 import { DEFAULT_OPTIONS, type SiteResult } from '../src/crawler.js';
 import { describeFilter, filterRows, filterTag, isGenericDomain, keepEmail, matchesSuffix, parseSuffixes } from '../src/filter.js';
 import { Db } from '../src/db/open.js';
+import { events as events_ } from './helpers/db.js';
 import { fileLayout } from '../src/paths.js';
 import { filterFile, filteredPath, previewFile, processFile, writeUnique } from '../src/run.js';
 
@@ -102,75 +103,74 @@ test('every list flag is documented in --help', () => {
   for (const f of LIST_FLAGS) assert.match(USAGE, new RegExp(`--${f}\\b`), f);
 });
 
-function setup() {
+async function setup() {
   const dir = tmp();
   const input = path.join(dir, 'list.csv');
   fs.writeFileSync(input, 'name,website\nAlpha,a.com.au\nBeta,b.com\n');
   const out = path.join(dir, 'results');
   const layout = fileLayout('dealers', 'list', out);
-  const db = new Db(out);
+  const db = await Db.open(out);
   const who = { cat: 'dealers', list: 'list', generation: 1, run: 'test' };
-  db.sites.append(who, site('https://a.com.au/', ['sales@a.com.au', 'info@health.gov.au']));
-  db.sites.append(who, site('https://b.com/', ['hi@b.com', 'x@b.de']));
+  await db.sites.append(who, site('https://a.com.au/', ['sales@a.com.au', 'info@health.gov.au']));
+  await db.sites.append(who, site('https://b.com/', ['hi@b.com', 'x@b.de']));
   const opts = { ...DEFAULT_OPTIONS, concurrency: 1, hostConcurrency: 1, revalidateDays: 30 };
   return { dir, input, layout, opts, db, who, out };
 }
 
 test('processFile --summary-only with a filter: full CSV, filtered CSV, and a history entry', async () => {
-  const { input, layout, opts, db } = setup();
+  const { input, layout, opts, db } = await setup();
   const filter = { include: [], exclude: ['gov.au', 'de'] };
   await processFile(db, input, layout, { ...opts, filter }, null, true);
   assert.deepEqual(readCsv(layout.outFile), ['sales@a.com.au', 'info@health.gov.au', 'hi@b.com', 'x@b.de']);
   const filtered = filteredPath(layout, filter);
   assert.equal(path.dirname(filtered), path.join(layout.emailsDir, 'filtered'));
   assert.deepEqual(readCsv(filtered), ['sales@a.com.au', 'hi@b.com']);
-  const events: Record<string, string>[] = [];
-  db.runs.scan((e) => { if (e.type === 'filter.end') events.push(e as Record<string, string>); });
+  const events = await events_(db, 'filter.end');
   assert.equal(events.length, 1);
   const log = events[0].text;
   assert.match(log, /filtered \(exclude \.de, \.gov\.au\)/);
   assert.match(log, /Emails {3}: 2 of 4 kept/);
   assert.match(log, /Dropped {2}: 2 \(/);
-  db.close();
+  await db.close();
 });
 
 test('filterFile writes only the filtered CSV from the stored results, leaving the normal CSV alone', async () => {
-  const { input, layout, opts, db, out } = setup();
+  const { input, layout, opts, db, out } = await setup();
   fs.mkdirSync(layout.emailsDir, { recursive: true });
   fs.writeFileSync(layout.outFile, 'name,email,website,link\nOld,old@a.com.au,https://a.com.au/,l\n');
   const filter = { include: ['au'], exclude: [] };
   await filterFile(db, input, layout, { ...opts, filter });
   assert.equal(fs.readFileSync(layout.outFile, 'utf8'), 'name,email,website,link\nOld,old@a.com.au,https://a.com.au/,l\n');
   assert.deepEqual(readCsv(filteredPath(layout, filter)), ['sales@a.com.au', 'info@health.gov.au']);
-  assert.ok(!fs.existsSync(db.listLockFile('dealers', 'list')), 'the list lock is released');
-  db.close();
+  assert.equal(await db.lockHolder('dealers', 'list'), undefined, 'the list lock is released');
+  await db.close();
   assert.ok(out);
 });
 
 test('filterFile with --include-generic writes only the generic-ending emails', async () => {
-  const { input, layout, opts, db } = setup();
+  const { input, layout, opts, db } = await setup();
   fs.mkdirSync(layout.emailsDir, { recursive: true });
   const filter = { include: [], exclude: [], generic: true };
   await filterFile(db, input, layout, { ...opts, filter });
   assert.deepEqual(readCsv(filteredPath(layout, filter)), ['hi@b.com']);
-  db.close();
+  await db.close();
 });
 
 test('filterFile skips a list with no stored results or an interrupted scrape', async () => {
-  const { input, layout, opts, db, who } = setup();
+  const { input, layout, opts, db, who } = await setup();
   const filter = { include: ['au'], exclude: [] };
-  db.runs.append({ type: 'list.start', run: 'test', cat: 'dealers', list: 'list', generation: 1 });
+  await db.runs.append({ type: 'list.start', run: 'test', cat: 'dealers', list: 'list', generation: 1 });
   await filterFile(db, input, layout, { ...opts, filter });
   assert.ok(!fs.existsSync(filteredPath(layout, filter)), 'interrupted');
-  db.runs.append({ type: 'list.end', run: 'test', cat: 'dealers', list: 'list', generation: 1 });
-  db.sites.drop(who, 'https://a.com.au/');
-  db.sites.drop(who, 'https://b.com/');
+  await db.runs.append({ type: 'list.end', run: 'test', cat: 'dealers', list: 'list', generation: 1 });
+  await db.sites.drop(who, 'https://a.com.au/');
+  await db.sites.drop(who, 'https://b.com/');
   await filterFile(db, input, layout, { ...opts, filter });
   assert.ok(!fs.existsSync(filteredPath(layout, filter)), 'nothing stored');
-  db.close();
+  await db.close();
 });
 
-test('writeUnique with a filter also writes unique/<label>.<tag>.csv', () => {
+test('writeUnique with a filter also writes unique/<label>.<tag>.csv', async () => {
   const out = path.join(tmp(), 'results');
   const a = fileLayout('dealers', 'a', out);
   const b = fileLayout('dealers', 'b', out);
@@ -179,34 +179,33 @@ test('writeUnique with a filter also writes unique/<label>.<tag>.csv', () => {
   put(b.outFile, 'name,email,website,link\nB,x@health.gov.au,https://b.com.au/,l\nC,help@b.de,https://b.com.au/,l\n');
   const target = path.join(a.uniqueDir, 'dealers.csv');
   const filter = { include: [], exclude: ['gov.au', 'de'] };
-  const db = new Db(out);
-  writeUnique(db, [{ id: 'a', file: a.outFile }, { id: 'b', file: b.outFile }], 'dealers', target, 'dealers', filter);
+  const db = await Db.open(out);
+  await writeUnique(db, [{ id: 'a', file: a.outFile }, { id: 'b', file: b.outFile }], 'dealers', target, 'dealers', filter);
   assert.deepEqual(readCsv(target), ['sales@a.com.au', 'x@health.gov.au', 'help@b.de']);
   assert.deepEqual(readCsv(path.join(a.uniqueDir, 'dealers.exclude-suffix-de-gov.au.csv')), ['sales@a.com.au']);
-  const texts: string[] = [];
-  db.runs.scan((e) => { if (e.type === 'unique.end') texts.push(String(e.text)); });
+  const texts = (await events_(db, 'unique.end')).map((e) => String(e.text));
   assert.match(texts[0], /unique dealers filtered \(exclude \.de, \.gov\.au\)/);
-  db.close();
+  await db.close();
 });
 
-test('writeUnique with generic + include-suffix keeps generic and the chosen country only', () => {
+test('writeUnique with generic + include-suffix keeps generic and the chosen country only', async () => {
   const out = path.join(tmp(), 'results');
   const a = fileLayout('dealers', 'a', out);
   fs.mkdirSync(path.dirname(a.outFile), { recursive: true });
   fs.writeFileSync(a.outFile, 'name,email,website,link\nA,a@x.com,https://x.com/,l\nB,b@x.com.au,https://x.com/,l\nC,c@x.de,https://x.com/,l\nD,d@x.nz,https://x.com/,l\n');
   const target = path.join(a.uniqueDir, 'dealers.csv');
   const filter = { include: ['au'], exclude: [], generic: true };
-  const db = new Db(out);
-  writeUnique(db, [{ id: 'a', file: a.outFile }], 'dealers', target, 'dealers', filter);
+  const db = await Db.open(out);
+  await writeUnique(db, [{ id: 'a', file: a.outFile }], 'dealers', target, 'dealers', filter);
   assert.deepEqual(readCsv(path.join(a.uniqueDir, 'dealers.include-generic_include-suffix-au.csv')), ['a@x.com', 'b@x.com.au']);
-  db.close();
+  await db.close();
 });
 
-test('--dry-run names the filtered CSV', () => {
-  const { input, layout, db } = setup();
+test('--dry-run names the filtered CSV', async () => {
+  const { input, layout, db } = await setup();
   const filter = { include: ['au'], exclude: [] };
-  const text = previewFile(db, input, layout, null, true, false, filter);
+  const text = await previewFile(db, input, layout, null, true, false, filter);
   assert.match(text, /then would write the filtered CSV .*filtered.*list\.include-suffix-au\.csv/);
-  assert.doesNotMatch(previewFile(db, input, layout, null, true, false), /filtered CSV/);
-  db.close();
+  assert.doesNotMatch(await previewFile(db, input, layout, null, true, false), /filtered CSV/);
+  await db.close();
 });

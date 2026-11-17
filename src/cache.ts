@@ -1,7 +1,7 @@
 import type { ResumeParts, SiteResult } from './crawler.js';
 
 /**
- * Which stored site results a retry run redoes, and how. Where the results live (results/db/sites.jsonl) is the
+ * Which stored site results a retry run redoes, and how. Where the results live (the site_results table) is the
  * business of src/db/; this file only decides, from a list's rows, what each --retry-* flag selects.
  */
 

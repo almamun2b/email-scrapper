@@ -397,7 +397,7 @@ async function crawl(
     // The landing page is always requested (its business name and look are read from the HTML), but other sites can reuse its data.
     const rec = makeRecord(first);
     if (opts.pages && sameSite(landing, new URL(start).hostname)) {
-      for (const u of new Set([start, first.url])) opts.pages.store.put(opts.pages.mode, pageKey(new URL(u)), rec, opts.pages.cutoff);
+      for (const u of new Set([start, first.url])) await opts.pages.store.put(opts.pages.mode, pageKey(new URL(u)), rec, opts.pages.cutoff);
     }
     for (const l of c.ingest(rec)) c.enqueue(l, 1);
   } catch (err) {

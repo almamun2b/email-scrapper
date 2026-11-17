@@ -32,15 +32,14 @@ const placeWords = new Set(read('place-words.txt'));
 const blocked = (w: string) => role.has(w) || placeWords.has(w) || DEPT_WORDS.has(w);
 
 // ---- stored data: business names and recurring local parts ----
-function ownData() {
+async function ownData() {
   const words = new Map<string, number>();
   const bump = (w: string) => words.set(w, (words.get(w) ?? 0) + 1);
-  const db = new Db(OUT_DIR, { readOnly: true });
+  const db = await Db.open(OUT_DIR, { readOnly: true });
   const domainsOf = new Map<string, Set<string>>();
   const seen = new Set<string>();
-  db.sites.scanRows((row) => {
+  await db.sites.scan((row) => {
     const r = row.result;
-    if (!r) return;
     if (r.business && !/:\/\//.test(r.business) && !/^[\w.-]+\.[a-z]{2,}$/i.test(r.business)) for (const t of tokens(r.business)) bump(t);
     for (const e of r.emails) {
       if (seen.has(e.email)) continue;
@@ -54,7 +53,7 @@ function ownData() {
       }
     }
   });
-  db.close();
+  await db.close();
   for (const f of walk(IN_DIR)) {
     try {
       const rows = parse(fs.readFileSync(f), { columns: true, skip_empty_lines: true, bom: true, relax_column_count: true }) as Record<string, string>[];
@@ -73,7 +72,7 @@ function* walk(dir: string): Generator<string> {
 }
 
 if (args.includes('--role-candidates')) {
-  const { domainsOf } = ownData();
+  const { domainsOf } = await ownData();
   const known = new Set([...read('given-names.txt'), ...role, ...DEPT_WORDS]);
   const out = [...domainsOf].filter(([p, d]) => d.size >= 15 && !known.has(p)).sort((a, b) => b[1].size - a[1].size);
   for (const [p, d] of out) console.log(`${p.padEnd(22)} ${d.size}`);
@@ -151,7 +150,7 @@ write('free-mail-domains.txt', [...free].sort());
 console.log(`free-mail-domains: ${free.size}`);
 
 // ---- splitter vocabulary: word and a weight (our own data counts most; dictionary-only words weigh 1) ----
-const own = ownData().words;
+const own = (await ownData()).words;
 const weight = new Map<string, number>();
 const add = (w: string, n: number) => { if (/^[a-z]{4,14}$/.test(w)) weight.set(w, (weight.get(w) ?? 0) + n); };
 for (const [w, n] of own) if (n >= 2) add(w, n);

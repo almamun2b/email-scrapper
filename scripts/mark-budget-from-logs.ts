@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { LockedError } from '../src/db/lock.js';
+import { LockedError } from '../src/db/locks.js';
 import { Db } from '../src/db/open.js';
 import type { SiteResult } from '../src/crawler.js';
 import { LOG_DIR } from '../src/logger.js';
@@ -68,7 +68,7 @@ export function markRow(r: SiteResult | undefined, hit: BudgetHit): { row: SiteR
   return { row: { ...r, budgetQueued: hit.queued } };
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const write = process.argv.includes('--write');
   const logs = fs.existsSync(LOG_DIR) ? fs.readdirSync(LOG_DIR).filter((f) => /^scraper-.*\.log$/.test(f)).sort() : [];
   const hits = budgetHits(logs.flatMap((f) => fs.readFileSync(path.join(LOG_DIR, f), 'utf8').split('\n')));
@@ -77,9 +77,9 @@ function main(): void {
     return;
   }
 
-  const db = new Db(OUT_DIR, { readOnly: !write });
+  const db = await Db.open(OUT_DIR, { readOnly: !write }, () => runId);
   const groupsByBase = new Map<string, string[]>();
-  for (const l of db.sites.listSummaries()) groupsByBase.set(l.list, [...(groupsByBase.get(l.list) ?? []), l.cat]);
+  for (const l of await db.sites.listSummaries()) groupsByBase.set(l.list, [...(groupsByBase.get(l.list) ?? []), l.cat]);
 
   const byList = new Map<string, BudgetHit[]>();
   for (const h of hits) {
@@ -96,12 +96,12 @@ function main(): void {
   for (const [id, list] of [...byList].sort((a, b) => a[0].localeCompare(b[0]))) {
     const [group, base] = id.split('/');
     console.log(`\n${id}`);
-    if (!db.sites.generation(group, base)) { console.log('  no stored results; skipped'); continue; }
-    if (db.runs.interrupted(group, base)) { console.log('  a scrape of this list is running or was interrupted; skipped (run this again once it has finished)'); continue; }
-    let release: (() => void) | undefined;
+    if (!(await db.sites.generation(group, base))) { console.log('  no stored results; skipped'); continue; }
+    if (await db.runs.interrupted(group, base)) { console.log('  a scrape of this list is running or was interrupted; skipped (run this again once it has finished)'); continue; }
+    let release: (() => Promise<void>) | undefined;
     if (write) {
       try {
-        release = db.lockList(group, base);
+        release = await db.lockList(group, base);
       } catch (err) {
         if (!(err instanceof LockedError)) throw err;
         console.log(`  ${err.message}; skipped`);
@@ -109,8 +109,8 @@ function main(): void {
       }
     }
     try {
-      const generation = db.sites.generation(group, base);
-      const done = db.sites.loadList(group, base, generation);
+      const generation = await db.sites.generation(group, base);
+      const done = await db.sites.loadList(group, base, generation);
       const rows: SiteResult[] = [];
       for (const h of list) {
         const m = markRow(done.get(h.site), h);
@@ -119,12 +119,12 @@ function main(): void {
       }
       if (rows.length) toRetry.push(id);
       marked += rows.length;
-      if (write) for (const r of rows) db.sites.append({ cat: group, list: base, generation, run: runId }, r);
+      if (write) for (const r of rows) await db.sites.append({ cat: group, list: base, generation, run: runId }, r);
     } finally {
-      release?.();
+      await release?.();
     }
   }
-  db.close();
+  await db.close();
 
   console.log(`\n${marked} site(s) ${write ? 'marked' : 'would be marked'}.`);
   if (marked && !write) console.log('Run again with --write to append them to the database.');
@@ -134,4 +134,4 @@ function main(): void {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch((err) => { console.error(err); process.exit(1); });

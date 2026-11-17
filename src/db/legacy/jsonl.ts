@@ -75,6 +75,36 @@ export function scanLines(file: string, from: number, onLine: (data: Buffer, sta
   }
 }
 
+/** Like scanLines, for a callback that waits (it is called for the next line only after the last one finished). `next` is the offset of the following line. */
+export async function scanLinesAsync(file: string, from: number, onLine: (data: Buffer, start: number, end: number, offset: number, next: number) => Promise<void> | void): Promise<number> {
+  let fd: number;
+  try {
+    fd = fs.openSync(file, 'r');
+  } catch {
+    return from;
+  }
+  try {
+    const buf = Buffer.alloc(SCAN_CHUNK);
+    let carry: Buffer = Buffer.alloc(0);
+    let base = from;
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, SCAN_CHUNK, base + carry.length);
+      if (n === 0) break;
+      const data = carry.length ? Buffer.concat([carry, buf.subarray(0, n)]) : Buffer.from(buf.subarray(0, n));
+      let start = 0;
+      for (let nl = data.indexOf(10, start); nl >= 0; nl = data.indexOf(10, start)) {
+        await onLine(data, start, nl, base + start, base + nl + 1);
+        start = nl + 1;
+      }
+      base += start;
+      carry = data.subarray(start);
+    }
+    return base;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** Reads `length` bytes at `offset`; undefined if the file ends sooner. */
 export function readAt(fd: number, offset: number, length: number): Buffer | undefined {
   const buf = Buffer.alloc(length);

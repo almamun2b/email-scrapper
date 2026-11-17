@@ -11,7 +11,7 @@ import { makeBrowserFetcher } from '../src/browser.js';
 import { failedRetry, planRetries } from '../src/cache.js';
 import { closeBrowser, mergeResults, resumeSite, scrapeSite, type SiteResult } from '../src/crawler.js';
 import { hostGapMs, httpGet, resetHostPacing, setCrawlDelay } from '../src/http.js';
-import { PagesRepo } from '../src/db/pages-repo.js';
+import { Db } from '../src/db/open.js';
 import { setIgnoreRobotDisallow } from '../src/robots.js';
 
 after(() => closeBrowser());
@@ -638,8 +638,7 @@ test('frames, iframes and meta refresh lead to pages (F5)', async () => {
 // ---------- a page is scraped once, whatever the category ----------
 
 const WHO = { cat: 'test', list: 'list', run: 'r1' };
-const storeFiles = (dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pages-'))) => ({ data: path.join(dir, 'pages.jsonl'), index: path.join(dir, 'pages.idx') });
-const newStore = () => { const repo = new PagesRepo(storeFiles()); return Object.assign(repo.view(WHO), { close: () => repo.close() }); };
+const newStore = async () => { const db = await Db.open(fs.mkdtempSync(path.join(os.tmpdir(), 'pages-'))); return Object.assign(db.pagesFor(WHO), { close: () => db.close() }); };
 const pageHits = (hits: string[]) => hits.filter((h) => h !== '/robots.txt' && !h.startsWith('/sitemap'));
 
 test('a page another site already scraped is not requested again, and its emails and links still count', async () => {
@@ -651,7 +650,7 @@ test('a page another site already scraped is not requested again, and its emails
     '/deep': page('<p>deep@acme.co.nz</p>'),
     '/b/own': page('<p>own@acme.co.nz</p>'),
   });
-  const pages = newStore();
+  const pages = await newStore();
   try {
     const a = await scrapeSite(s.url + '/', { ...NO_BROWSER, pages });
     assert.deepEqual(emailsOf(a), ['deep@acme.co.nz', 'info@acme.co.nz', 'jo.bloggs@acme.co.nz']);
@@ -665,7 +664,7 @@ test('a page another site already scraped is not requested again, and its emails
     assert.equal(b.reused, 3);
     for (const p of ['/contact', '/team', '/deep']) assert.equal(s.hits.filter((h) => h === p).length, 1, p);
   } finally {
-    pages.close();
+    await pages.close();
     await s.close();
   }
 });
@@ -682,7 +681,7 @@ test('the same page under different params is one page; params that select a pag
     '/list?page=3': page('<p>three@acme.co.nz</p>'),
   });
   try {
-    const r = await scrapeSite(s.url + '/', { ...NO_BROWSER, pages: newStore() });
+    const r = await scrapeSite(s.url + '/', { ...NO_BROWSER, pages: await newStore() });
     assert.deepEqual(emailsOf(r), ['info@acme.co.nz', 'three@acme.co.nz', 'two@acme.co.nz']);
     const wanted = pageHits(s.hits);
     assert.equal(wanted.filter((h) => h.startsWith('/contact')).length, 1, `contact fetched once: ${wanted.join(' ')}`);
@@ -700,14 +699,14 @@ test('sites crawled at the same time share one request for a page', async () => 
     '/c': page('<a href="/contact">Contact</a>'),
     '/contact': { body: page('<p>info@acme.co.nz</p>'), delayMs: 300 },
   });
-  const pages = newStore();
+  const pages = await newStore();
   try {
     const rs = await Promise.all(['/a', '/b', '/c'].map((p) => scrapeSite(s.url + p, { ...NO_BROWSER, pages })));
     for (const r of rs) assert.deepEqual(emailsOf(r), ['info@acme.co.nz']);
     assert.equal(s.hits.filter((h) => h === '/contact').length, 1);
     assert.equal(rs.reduce((n, r) => n + (r.reused ?? 0), 0), 2);
   } finally {
-    pages.close();
+    await pages.close();
     await s.close();
   }
 });
@@ -719,7 +718,7 @@ test('a page that answered 404 is not asked for again by other sites; one that f
     '/b': page('<a href="/old">Old</a><a href="/flaky">Flaky</a>'),
     '/flaky': { get body() { return ++n === 1 ? '' : page('<p>flaky@acme.co.nz</p>'); }, get status() { return n === 0 ? 500 : 200; } },
   });
-  const pages = newStore();
+  const pages = await newStore();
   try {
     const a = await scrapeSite(s.url + '/a', { ...NO_BROWSER, pages });
     assert.deepEqual(emailsOf(a), []);
@@ -727,7 +726,7 @@ test('a page that answered 404 is not asked for again by other sites; one that f
     assert.deepEqual(emailsOf(b), ['flaky@acme.co.nz']);
     assert.equal(s.hits.filter((h) => h === '/old').length, 1);
   } finally {
-    pages.close();
+    await pages.close();
     await s.close();
   }
 });
@@ -738,14 +737,14 @@ test('a later run, even of another category, reuses the pages an earlier run sav
     '/b': page('<a href="/contact">Contact</a>'),
     '/contact': page('<p>info@acme.co.nz</p>'),
   });
-  const files = storeFiles();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pages-'));
   try {
-    const first = new PagesRepo(files);
-    await scrapeSite(s.url + '/a', { ...NO_BROWSER, pages: first.view(WHO) });
-    first.close();
-    const second = new PagesRepo(files);
-    const b = await scrapeSite(s.url + '/b', { ...NO_BROWSER, pages: second.view({ ...WHO, cat: 'other-category' }) });
-    second.close();
+    const first = await Db.open(dir);
+    await scrapeSite(s.url + '/a', { ...NO_BROWSER, pages: first.pagesFor(WHO) });
+    await first.close();
+    const second = await Db.open(dir);
+    const b = await scrapeSite(s.url + '/b', { ...NO_BROWSER, pages: second.pagesFor({ ...WHO, cat: 'other-category' }) });
+    await second.close();
     assert.deepEqual(emailsOf(b), ['info@acme.co.nz']);
     assert.equal(s.hits.filter((h) => h === '/contact').length, 1);
   } finally {
@@ -758,7 +757,7 @@ test('reused pages count toward --max-pages, so a site is crawled just as it wou
   const routes: Record<string, Route> = { '/a': page(links), '/b': page(links) };
   for (let i = 0; i < 5; i++) routes[`/p${i}`] = page(`<p>p${i}@acme.co.nz</p>`);
   const s = await startServer(routes);
-  const pages = newStore();
+  const pages = await newStore();
   try {
     const a = await scrapeSite(s.url + '/a', { ...NO_BROWSER, pages });
     assert.equal(a.emails.length, 5);
@@ -769,7 +768,7 @@ test('reused pages count toward --max-pages, so a site is crawled just as it wou
     assert.equal(b.capQueued, plain.capQueued);
     assert.equal(b.reused, 2);
   } finally {
-    pages.close();
+    await pages.close();
     await s.close();
   }
 });
@@ -780,7 +779,7 @@ test('resumeSite reuses pages too', async () => {
     '/b': page('<a href="/x">x</a>'),
     '/x': page('<p>x@acme.co.nz</p>'),
   });
-  const pages = newStore();
+  const pages = await newStore();
   try {
     await scrapeSite(s.url + '/a', { ...NO_BROWSER, pages });
     const prev: SiteResult = { v: 3, site: s.url + '/b', finalUrl: s.url + '/b', business: 'b', emails: [], pages: 1, usedBrowser: false, resume: { queued: [[s.url + '/x', 2]], limited: [], attempts: 1 } };
@@ -789,7 +788,7 @@ test('resumeSite reuses pages too', async () => {
     assert.equal(r.reused, 1);
     assert.equal(s.hits.filter((h) => h === '/x').length, 1);
   } finally {
-    pages.close();
+    await pages.close();
     await s.close();
   }
 });
@@ -802,7 +801,7 @@ test('a stored page older than the cutoff is asked about with its validators, an
     '/b': page('<a href="/contact">Contact</a>'),
     '/contact': { body: page('<p>info@acme.co.nz</p>'), headers: { etag: '"v1"' } },
   });
-  const pages = newStore();
+  const pages = await newStore();
   try {
     await scrapeSite(s.url + '/a', { ...NO_BROWSER, pages });
     // fresh enough: not asked at all
@@ -820,7 +819,7 @@ test('a stored page older than the cutoff is asked about with its validators, an
     await scrapeSite(s.url + '/b', { ...NO_BROWSER, pages, pagesCutoff: Date.now() - 60_000 });
     assert.deepEqual(pageHits(s.hits.slice(before)), ['/b']);
   } finally {
-    pages.close();
+    await pages.close();
     await s.close();
   }
 });
@@ -831,7 +830,7 @@ test('a stale page that changed replaces the stored copy, and a stale 404 is ask
     '/contact': { body: page('<p>old@acme.co.nz</p>'), headers: { etag: '"v1"' } },
   };
   const s = await startServer(routes);
-  const pages = newStore();
+  const pages = await newStore();
   try {
     assert.deepEqual(emailsOf(await scrapeSite(s.url + '/a', { ...NO_BROWSER, pages })), ['old@acme.co.nz']);
     routes['/contact'] = { body: page('<p>new@acme.co.nz</p>'), headers: { etag: '"v2"' } };
@@ -841,7 +840,7 @@ test('a stale page that changed replaces the stored copy, and a stale 404 is ask
     const later = await scrapeSite(s.url + '/a', { ...NO_BROWSER, pages, pagesCutoff: Date.now() - 60_000 });
     assert.deepEqual(emailsOf(later), ['back@acme.co.nz', 'new@acme.co.nz'], 'the new copy is what is stored now');
   } finally {
-    pages.close();
+    await pages.close();
     await s.close();
   }
 });

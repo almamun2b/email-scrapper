@@ -122,26 +122,26 @@ test('names: a sister domain with the same name is the site\'s own', () => {
 
 test('names: another company\'s domain takes the business name stored for it by any list', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scraper-names-'));
-  const db = new Db(dir);
-  db.sites.append({ cat: 'other', list: 'x', generation: 1, run: 't' }, site('https://www.clmnz.co.nz/', { business: 'Community Leisure Management' }));
-  loadDomainBusiness(db, true);
-  db.close();
+  const db = await Db.open(dir);
+  await db.sites.append({ cat: 'other', list: 'x', generation: 1, run: 't' }, site('https://www.clmnz.co.nz/', { business: 'Community Leisure Management' }));
+  await loadDomainBusiness(db, true);
+  await db.close();
   const s = 'https://venue.example.nz/';
   const done = new Map([[s, site(s, { business: 'Venue', emails: [e('otorohangass@clmnz.co.nz', s), e('info@clmnz.co.nz', s)] })]]);
   assert.deepEqual(names([s], done), [['otorohangass@clmnz.co.nz', 'Community Leisure Management - Otorohangass'], ['info@clmnz.co.nz', 'Community Leisure Management']]);
-  loadDomainBusiness(new Db(fs.mkdtempSync(path.join(os.tmpdir(), 'scraper-names-'))), true); // leave no names behind for other tests
+  await loadDomainBusiness(await Db.open(fs.mkdtempSync(path.join(os.tmpdir(), 'scraper-names-'))), true); // leave no names behind for other tests
 });
 
-test('names: a business name read from a section page is not the name of the whole domain', () => {
+test('names: a business name read from a section page is not the name of the whole domain', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scraper-names-'));
-  const db = new Db(dir);
-  db.sites.append({ cat: 'other', list: 'x', generation: 1, run: 't' }, site('https://www.mp.example/', { finalUrl: 'https://www.act.gov.au/ministers/mark-parton', business: 'Mark Parton MLA' }));
-  loadDomainBusiness(db, true);
-  db.close();
+  const db = await Db.open(dir);
+  await db.sites.append({ cat: 'other', list: 'x', generation: 1, run: 't' }, site('https://www.mp.example/', { finalUrl: 'https://www.act.gov.au/ministers/mark-parton', business: 'Mark Parton MLA' }));
+  await loadDomainBusiness(db, true);
+  await db.close();
   const s = 'https://venue.example.nz/';
   const done = new Map([[s, site(s, { business: 'Venue', emails: [e('gentleman@act.gov.au', s)] })]]);
   assert.deepEqual(names([s], done), [['gentleman@act.gov.au', 'ACT - Gentleman']]);
-  loadDomainBusiness(new Db(fs.mkdtempSync(path.join(os.tmpdir(), 'scraper-names-'))), true);
+  await loadDomainBusiness(await Db.open(fs.mkdtempSync(path.join(os.tmpdir(), 'scraper-names-'))), true);
 });
 
 test('names: a domain under an invented suffix keeps its own label', () => {
