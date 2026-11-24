@@ -16,7 +16,7 @@ prisma/
 ## Rules
 
 - **The file holds personal data**: created readable by its owner only. Never hand-edit, delete or truncate it; only the scraper's code changes it (and `prisma migrate` for schema changes, see below). Make a copy before trying anything risky: `sqlite3 results/db/scraper.db ".backup copy.db"` is safe while nothing is writing.
-- **Newest copy wins.** A page, and a site in a generation, is one row; writing it again replaces the row (a page is replaced only by a copy at least as new). Nothing piles up, so there is no compaction step.
+- **Newest copy wins.** A page, and a site in a generation, is one row; writing it again replaces the row (a page is replaced only by a copy at least as new). Nothing piles up from rewriting, so a scrape never needs a compaction step; only deleting pages on purpose leaves free space behind (see [Clearing the page cache](#clearing-the-page-cache)).
 - **Many runs, one database.** SQLite serialises writers (WAL mode, a 15 s busy timeout), so several scraping runs can share it. What can't happen twice is one list being processed by two runs: `list_locks` stops that.
 - **Timestamps are epoch milliseconds** (the adapter's `unixepoch-ms` format), so they compare and index as plain integers.
 - **Connection settings** (`src/db/client.ts`): WAL, `synchronous=NORMAL`, `busy_timeout=15000`, `foreign_keys=ON`, 256 MB page cache, 1 GiB memory-mapped reads. A crash can lose the last moments of writes, never corrupt the file. `PRAGMA optimize` runs on close.
@@ -37,11 +37,53 @@ prisma/
 
 Semantics worth knowing:
 
-- **`pages`**: `mode` is `http` (plain fetch) or `browser` (Chromium); the two never stand in for each other. `page_key` is `pageKey(url)` from `src/urls.ts` (no scheme, tracking params, `www.`, trailing slash). A page older than `--revalidate` days (default 30) is asked about again with `If-None-Match` / `If-Modified-Since`: a **200** replaces the row, a **304** only updates `fetched_at`. `links` is a zstd-compressed JSON array (it is most of a page's bytes and is only ever read whole); the emails stay readable JSON.
+- **`pages`**: `mode` is `http` (plain fetch) or `browser` (Chromium); the two never stand in for each other. `page_key` is `pageKey(url)` from `src/urls.ts` (no scheme, tracking params, `www.`, trailing slash). A page older than `--revalidate` days (default 30) is asked about again with `If-None-Match` / `If-Modified-Since`: a **200** replaces the row, a **304** only updates `fetched_at`. `links` is a zstd-compressed JSON array (it is most of a page's bytes and is only ever read whole); the emails stay readable JSON. The table is a cache: `npm run db:clear-pages` (`scripts/clear-pages.ts`, through `PagesRepo.count` / `deleteOlderThan` / `compact`) deletes every page or those older than N days, in batches, then VACUUMs; dry run without `--write`, refused while a list lock is live. Nothing else references a page row, so results and history are unaffected.
 - **Writes are batched.** `PageWriter` collects a crawl's pages and writes them every 250 ms (or 500 pages) in one transaction of multi-row upserts; until then they are served from memory, so a crawl always sees its own writes. A crash loses at most that last quarter second of fetched pages (they are fetched again). Site results are written one transaction each and are durable when `append()` returns.
 - **Generations.** A fresh re-scrape of a finished list writes `generation + 1`; the earlier generation stays and can still be read. Within a generation the newest row of a site wins, and a retry that re-crawls a failed site first *drops* its row so an interrupted retry still redoes it.
 - **Interrupted lists.** A list is interrupted when its latest `list_runs` row has no `ended_at` (a run that died or hit an error never ended it); the next plain run resumes it in the same generation.
 - **Locks.** A lock is one row, taken with a single atomic insert; a row whose pid is gone (same host) is taken over with a compare-and-swap. A lock from another machine can't be checked, so it expires after 6 hours.
+
+## Clearing the page cache
+
+`pages` is a cache: deleting a row only means the next scrape that reaches that page fetches it in full again
+(no `If-None-Match` / 304 revalidation, since the stored validators are gone). Nothing else references a page row,
+so lists, `site_results`, `site_emails` and the run history are unaffected, and `--summary-only`, resume and the
+`--retry-*` flags keep working.
+
+```bash
+npm run db:clear-pages -- --older-than        # pages fetched more than 30 days ago (--revalidate's default); counts only
+npm run db:clear-pages -- --older-than=90     # more than 90 days ago
+npm run db:clear-pages -- --all               # every stored page
+npm run db:clear-pages -- --all --write       # actually delete, then VACUUM
+npm run db:clear-pages -- --all --write --no-vacuum
+```
+
+- **Dry run by default.** Without `--write` the script opens the database read-only and prints the stored pages and
+  the matching ones (per mode, and how many are known 404s). `fetched_at` has no index, so counting reads the whole
+  table once: a few minutes for a 5 GB file, and it competes for the disk with a running scrape.
+- **Refused while a scrape runs.** With `--write` it stops if any `list_locks` row belongs to a live process: that
+  run's buffered `PageWriter` would write pages straight back, and VACUUM needs the database to itself.
+- **Deleting is batched** (20,000 rows per `DELETE`, `PagesRepo.deleteOlderThan`) so the WAL stays small and
+  progress shows.
+
+**Why VACUUM.** SQLite never shrinks the file when rows are deleted: their pages go on a free list inside
+`scraper.db`, and later writes reuse them. Deleting a third of the pages leaves the file the same size, a third
+empty. `VACUUM` rewrites the whole database into a new file holding only live data and swaps it in, so the file
+shrinks and the space goes back to the disk. It changes no row and loses nothing; it only repacks.
+
+What it costs:
+
+- **Disk space:** while it runs the old and new copies exist side by side, so it needs free space about the size
+  of the database (around 5 GB now).
+- **Time:** it reads and writes the whole file, several minutes for a 5 GB database.
+- **Exclusive access:** nothing else can write to the database while it runs (another reason a running scrape blocks it).
+
+The script runs `PRAGMA wal_checkpoint(TRUNCATE)` before and after VACUUM (`PagesRepo.compact`): it moves what is
+still in `scraper.db-wal` into the main file and empties the WAL, so the size shown afterwards is the real one.
+
+**`--no-vacuum`** skips it: use it when the disk has less free space than the database, or when you only want the
+old pages gone and don't care about the file size. The freed space stays inside the file and new pages fill it
+first, so the file stops growing until that space is used up.
 
 ## Changing the schema
 

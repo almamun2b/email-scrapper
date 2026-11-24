@@ -70,6 +70,14 @@ export class ListLocks {
     return rows.filter((r) => !alive({ pid: Number(r.pid), hostname: r.hostname, at: Number(r.acquired_at) })).map((r) => ({ list: `${r.cat}/${r.list}`, pid: Number(r.pid) }));
   }
 
+  /** Locks held by runs that are still alive (another process), as `<category>/<list> (pid)`. */
+  async live(): Promise<{ list: string; pid: number }[]> {
+    const rows = await this.prisma.$queryRaw<(LockRow & { cat: string; list: string })[]>`
+      SELECT k.list_id, k.run_id, k.pid, k.hostname, k.acquired_at, c.name AS cat, l.name AS list
+      FROM list_locks k JOIN lists l ON l.id = k.list_id JOIN categories c ON c.id = l.category_id`;
+    return rows.filter((r) => Number(r.pid) !== process.pid && alive({ pid: Number(r.pid), hostname: r.hostname, at: Number(r.acquired_at) })).map((r) => ({ list: `${r.cat}/${r.list}`, pid: Number(r.pid) }));
+  }
+
   async releaseAll(): Promise<void> {
     for (const release of [...this.held.values()]) await release();
   }

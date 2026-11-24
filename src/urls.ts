@@ -118,16 +118,51 @@ export function isContactPage(url: URL): boolean {
   return p === '' || /^\/(index|default|home)(\.[a-z]+)?$/i.test(p) || CONTACT_PATH.test(p);
 }
 
-/** Lower = fetched sooner. */
-export function priority(url: URL, depth: number, section?: string | null): number {
+/** What the crawl has learnt about a link's neighbourhood (see SiteCrawl in crawler.ts). */
+export interface PriorityHints {
+  hotParent?: boolean; // found on a page that gave new emails
+  warm?: boolean; // its parent path already gave new emails
+  cold?: boolean; // its parent path gave none in several pages
+}
+
+/** The parent path a page's yield is counted under (`/team` for `/team/john`), or null for a top-level page. */
+export function yieldPattern(url: URL): string | null {
+  const segs = url.pathname.split('/').filter(Boolean);
+  return segs.length > 1 ? '/' + segs.slice(0, -1).join('/').toLowerCase() : null;
+}
+
+/**
+ * The depth a sitemap URL is queued at: its path depth below the section (or the site root), at least 1. A sitemap
+ * lists pages from every level, so putting them all at depth 1 would undo the level-by-level order.
+ */
+export function sitemapDepth(url: URL, section?: string | null): number {
+  const segs = url.pathname.split('/').filter(Boolean).length;
+  const base = section && inSection(url, section) ? section.split('/').filter(Boolean).length : 0;
+  return Math.max(1, segs - base);
+}
+
+const TIER = 10_000_000;
+const LEVEL = 1_000;
+
+/**
+ * Lower = fetched sooner. Pages go in tiers, each crawled level by level (depth 1, then 2, …), and inside a level
+ * the likely-email pages first:
+ *   0  contact / about / team / staff pages of the site (or section): the fast lane, at any depth
+ *   1  every other page of the site (or section)
+ *   2  pages outside the section (section crawls only)
+ *   3  listing details (/used-cars/<car>, /blog/<post>) and pages under a path that keeps giving no emails
+ */
+export function priority(url: URL, depth: number, section?: string | null, hints: PriorityHints = {}): number {
   let p = url.pathname;
   try {
     p = decodeURIComponent(p);
   } catch { /* URL keeps invalid escapes like "/100%-off" as-is */ }
+  const strong = CONTACT_PATH.test(p);
   const hit = PRIORITY_PATH.test(p);
-  const strong = /(contact|get-in-touch|enquir|find-us|about|team|staff|meet)/i.test(p);
-  const sectionAdj = section ? (inSection(url, section) ? -20 : 15) : 0;
   const segs = p.split('/').filter(Boolean);
-  const listing = segs.slice(0, -1).some((s) => LISTING_SEGMENT.test(s)) ? 40 : 0;
-  return (strong ? 0 : hit ? 5 : 20) + depth * 3 + (url.search ? 4 : 0) + sectionAdj + listing;
+  const listing = segs.slice(0, -1).some((s) => LISTING_SEGMENT.test(s));
+  const outside = !!section && !inSection(url, section);
+  const tier = listing || (hints.cold && !strong) ? 3 : outside ? 2 : strong ? 0 : 1;
+  const within = (strong ? 0 : hit ? 5 : 20) + (url.search ? 4 : 0) - (hints.hotParent ? 10 : 0) - (hints.warm ? 5 : 0);
+  return tier * TIER + Math.max(depth, 0) * LEVEL + within;
 }

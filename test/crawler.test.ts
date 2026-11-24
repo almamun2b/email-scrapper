@@ -862,3 +862,74 @@ test('by default a site is not cut off at a page cap', async () => {
     await s.close();
   }
 });
+
+const ONE_AT_A_TIME = { ...NO_BROWSER, pageConcurrency: 1 };
+const pagesHit = (hits: string[]) => hits.filter((h) => h !== '/robots.txt' && !h.includes('sitemap'));
+
+test('pages are crawled level by level, contact pages first at any depth, likely-email pages first in a level', async () => {
+  const s = await startServer({
+    '/': page('<a href="/a">A</a><a href="/b">B</a><a href="/team">Team</a>'),
+    '/team': page('<p>info@acme.co.nz</p>'),
+    '/a': page('<a href="/a/x">x</a><a href="/a/services">services</a><a href="/a/contact">contact</a>'),
+    '/b': page('<a href="/b/c">c</a>'),
+    '/a/x': page(''), '/a/services': page(''), '/a/contact': page('<p>a@acme.co.nz</p>'), '/b/c': page(''),
+  });
+  try {
+    await scrapeSite(s.url + '/', ONE_AT_A_TIME);
+    assert.deepEqual(pagesHit(s.hits), ['/', '/team', '/a', '/a/contact', '/b', '/a/services', '/a/x', '/b/c']);
+  } finally {
+    await s.close();
+  }
+});
+
+test('a page found again by a shallower path moves up to that level', async () => {
+  const s = await startServer({
+    '/': page('<a href="/a">A</a><a href="/b">B</a>'),
+    '/a': page('<a href="/a/contact">contact</a>'),
+    '/a/contact': page('<a href="/deep/p">p</a><a href="/q/r">r</a>'),
+    '/b': page('<a href="/deep/p">p</a><a href="/b/z">z</a>'),
+    '/deep/p': page(''), '/q/r': page(''), '/b/z': page(''),
+  });
+  try {
+    await scrapeSite(s.url + '/', ONE_AT_A_TIME);
+    // /deep/p was first queued at depth 3 (from /a/contact); /b links it at depth 2, ahead of /b/z and the depth-3 /q/r
+    assert.deepEqual(pagesHit(s.hits), ['/', '/a', '/a/contact', '/b', '/deep/p', '/b/z', '/q/r']);
+  } finally {
+    await s.close();
+  }
+});
+
+test('a path whose pages keep giving no new emails goes to the end of the queue', async () => {
+  const gallery = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`/gallery/${i + 1}`, page(i === 7 ? '<a href="/gallery/9">9</a>' : '')]));
+  const s = await startServer({
+    '/': page(`${Object.keys(gallery).map((g) => `<a href="${g}">g</a>`).join('')}<a href="/next">next</a>`),
+    ...gallery,
+    '/gallery/9': page(''),
+    '/next': page('<a href="/next/page">more</a>'),
+    '/next/page': page(''),
+  });
+  try {
+    await scrapeSite(s.url + '/', ONE_AT_A_TIME);
+    const order = pagesHit(s.hits);
+    assert.ok(order.indexOf('/next/page') < order.indexOf('/gallery/9'), order.join(' '));
+  } finally {
+    await s.close();
+  }
+});
+
+test('sitemap URLs are queued at their path depth, after the shallower pages', async () => {
+  const sitemap = (base: string) => `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${base}/p/q/r</loc></url><url><loc>${base}/s</loc></url></urlset>`;
+  const routes: Record<string, Route> = {
+    '/': page('<a href="/a">A</a>'),
+    '/a': page('<a href="/a/b">b</a>'),
+    '/a/b': page(''), '/p/q/r': page(''), '/s': page(''),
+  };
+  const s = await startServer(routes);
+  routes['/sitemap.xml'] = { type: 'application/xml', body: sitemap(s.url) };
+  try {
+    await scrapeSite(s.url + '/', ONE_AT_A_TIME);
+    assert.deepEqual(pagesHit(s.hits), ['/', '/a', '/s', '/a/b', '/p/q/r']);
+  } finally {
+    await s.close();
+  }
+});

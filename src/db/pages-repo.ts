@@ -51,6 +51,10 @@ export interface PagesView {
 
 interface Entry { at: number; gone: boolean; rec?: PageRecord }
 
+/** How many stored pages match, per mode; `gone` are known 404/410s (included in the mode counts). */
+export interface PageCount { http: number; browser: number; gone: number; total: number }
+interface CountRow { mode: Mode; n: bigint | number; gone: bigint | number | null; m: bigint | number | null; mgone: bigint | number | null }
+
 const LOAD_BATCH = 300;
 
 /** Reads page rows, collecting every key asked for in the same tick into one `WHERE (mode, page_key) IN (...)` query. */
@@ -233,6 +237,55 @@ export class PagesRepo {
     this.writer.touch(mode, key, rec.at);
     this.touched.add(rec);
     return rec;
+  }
+
+  /**
+   * Stored pages, and those fetched before `cutoff` (epoch ms; null = all of them), per mode and how many are known
+   * 404s. One pass over the table (fetched_at has no index), so a 5 GB database takes a few minutes.
+   */
+  async count(cutoff: number | null): Promise<{ stored: PageCount; matching: PageCount }> {
+    await this.writer.flush();
+    const cut = cutoff ?? Number.MAX_SAFE_INTEGER;
+    const rows = await this.prisma.$queryRaw<CountRow[]>`SELECT mode, COUNT(*) AS n, SUM(gone) AS gone,
+      SUM(fetched_at < ${cut}) AS m, SUM(gone AND fetched_at < ${cut}) AS mgone FROM pages GROUP BY mode`;
+    const stored: PageCount = { http: 0, browser: 0, gone: 0, total: 0 };
+    const matching: PageCount = { http: 0, browser: 0, gone: 0, total: 0 };
+    for (const r of rows) {
+      stored[r.mode] = num(r.n);
+      stored.gone += num(r.gone ?? 0);
+      stored.total += num(r.n);
+      matching[r.mode] = num(r.m ?? 0);
+      matching.gone += num(r.mgone ?? 0);
+      matching.total += num(r.m ?? 0);
+    }
+    return { stored, matching };
+  }
+
+  /**
+   * Deletes stored pages fetched before `cutoff` (epoch ms), or every page for null, in batches so the WAL stays
+   * small. Only the page cache: site results, lists and run history are not touched. Returns the rows deleted.
+   */
+  async deleteOlderThan(cutoff: number | null, onBatch?: (deleted: number) => void, batch = 20_000): Promise<number> {
+    if (this.readOnly) throw new Error('the database is open read-only');
+    await this.writer.flush();
+    let total = 0;
+    for (;;) {
+      const n = cutoff === null
+        ? await this.prisma.$executeRaw`DELETE FROM pages WHERE id IN (SELECT id FROM pages LIMIT ${batch})`
+        : await this.prisma.$executeRaw`DELETE FROM pages WHERE id IN (SELECT id FROM pages WHERE fetched_at < ${cutoff} LIMIT ${batch})`;
+      total += n;
+      if (n) onBatch?.(total);
+      if (n < batch) return total;
+    }
+  }
+
+  /** Writes the WAL back into the database file and rebuilds it (VACUUM), giving deleted pages' space back to the disk. */
+  async compact(): Promise<void> {
+    if (this.readOnly) throw new Error('the database is open read-only');
+    await this.writer.flush();
+    await this.prisma.$queryRawUnsafe('PRAGMA wal_checkpoint(TRUNCATE)');
+    await this.prisma.$executeRawUnsafe('VACUUM');
+    await this.prisma.$queryRawUnsafe('PRAGMA wal_checkpoint(TRUNCATE)');
   }
 
   /** An origin's sitemap URLs, requested once per run. A load that was cut short is not kept. */

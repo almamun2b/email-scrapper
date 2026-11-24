@@ -241,15 +241,19 @@ One shared browser runs across the whole process, with a new context per site (`
 - `normalizeInput()` adds `https://`, repairs `www./domain`, and rejects non-http(s) URLs and hosts with an empty label or without a registrable domain under an ICANN suffix (IP addresses pass).
 - `canonical()` is the dedupe key. It strips the fragment and `www.`, collapses slashes, removes the trailing slash and tracking parameters (`utm_*`, `fbclid`, `gclid`, …), and sorts the query.
 - `crawlable()` requires the same site (`www.`-insensitive) and rejects file extensions, `SKIP_PATH` (uploads, wp-admin, login, cart, calendar, cdn-cgi, …), more than 2 query params, URLs over 250 characters, and paths more than 7 segments deep.
-- `priority(url, depth, section?)` gives a score where lower is fetched sooner. Malformed percent-escapes in the path (`/100%-off`) are scored on the raw path:
+- `priority(url, depth, section?, hints?)` gives a score where lower is fetched sooner. Malformed percent-escapes in the path (`/100%-off`) are scored on the raw path. Pages go in tiers, and each tier is crawled level by level (all of depth 1, then depth 2, …):
 
   ```
-  base  = 0 (contact/about/team/staff/meet/enquir/find-us)
-        | 5 (other PRIORITY_PATH keywords)
-        | 20 (everything else)
-  score = base + 3·depth + 4·(has query) + (section ? (inside ? −20 : +15) : 0)
-          + 40·(below a listing segment)
+  tier  = 0 contact/about/team/staff/people/meet/enquir/find-us/get-in-touch page of the site or section (fast lane, any depth)
+        | 1 every other page of the site or section
+        | 2 outside the section (section crawls only)
+        | 3 below a listing segment, or under a cold path (not for a tier-0 page)
+  within = (0 contact | 5 other PRIORITY_PATH keyword | 20 everything else) + 4·(has query)
+           − 10·(found on a page that gave new emails) − 5·(its parent path gave new emails)
+  score = tier·10,000,000 + depth·1,000 + within
   ```
+
+  The crawler supplies the hints (`SiteCrawl`): per parent path (`yieldPattern()`, `/team` for `/team/john`; top-level pages have none) it counts pages fetched and pages that gave an email new to the site. A path is *cold* once 8 of its pages gave none; links queued after that go to tier 3. Hints apply when a link is queued; queued pages are not re-scored. Sitemap seeds are queued at their path depth below the section or root (`sitemapDepth()`), so a big sitemap doesn't make everything depth 1. A page already queued that is found again by a shallower path moves up to that level (`PageQueue` keeps the live priority per URL and skips superseded heap entries).
 
   `PRIORITY_PATH` also covers dealer and tourism departments: sales, parts, service, finance, fleet, accessories, careers, groups, trade, agents, media, partners, bookings, wholesale. A *listing segment* (`LISTING_SEGMENT`) is a non-final path segment such as `stock`, `inventory`, `new-cars`, `used-vehicles`, `demo`, `vehicles`, `showroom`, `offers`, `specials`, `news`, `blog`, `events` or `products`. Detail pages below it, like `/used-cars/<car>` or `/news/<post>`, are fetched last because they rarely carry emails and dealer sites have thousands of them. The bare index page (`/used-cars`) keeps its normal score, so its links are still discovered.
 
@@ -266,7 +270,7 @@ One shared browser runs across the whole process, with a new context per site (`
 | Decision | Reason |
 |---|---|
 | HTTP first, browser only as fallback | Most sites are server-rendered. Chromium is about 10× slower and much heavier, so it's used only when it's likely to help |
-| Priority queue instead of plain BFS | With a page cap, contact/team pages must come first. Section bonus and penalty keep big multi-tenant sites focused |
+| Tiered level-by-level queue instead of plain BFS | Level order (owner, 2026-11-24) with a contact fast lane: under the time budget, contact/team pages must not wait behind hundreds of plain pages. The section tier keeps big multi-tenant sites focused; listing details and cold paths go last |
 | Deep crawl by default (no page cap since 2026-10-16; was 400; unlimited depth) + listing penalty | Owner decision (2026-10-02). On car dealer sites the old 150-page cap was spent on stock listings, before department pages were reached. `--quick` keeps the old limits |
 | Respect robots.txt on the final host and in the browser | User decision (2026-09-29). Domains that redirect to a host disallowing generic bots report `robots-disallowed`. A 5xx robots.txt is a disallow (RFC 9309), reported as `robots-unavailable` so it can be retried. Every page and redirect hop is checked against its own origin's rules, and Crawl-delay holds in both phases (audit 2026-10-13) |
 | Keep the Chrome user agent | Owner decision (2026-10-03). An honest bot UA would get more sites blocked |

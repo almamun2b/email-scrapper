@@ -79,6 +79,11 @@ export class Db {
     return this.locks.holder(cat, list);
   }
 
+  /** Lists another live run is working on right now. */
+  liveLocks(): Promise<{ list: string; pid: number }[]> {
+    return this.locks.live();
+  }
+
   /** Locks left by runs that are gone. */
   staleLocks(): Promise<{ list: string; pid: number }[]> {
     return this.locks.stale();

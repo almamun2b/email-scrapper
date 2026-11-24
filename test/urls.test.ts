@@ -1,17 +1,52 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canonical, crawlable, normalizeInput, pageKey, priority, sectionPrefix } from '../src/urls.js';
+import { canonical, crawlable, normalizeInput, pageKey, priority, sectionPrefix, sitemapDepth, yieldPattern } from '../src/urls.js';
 
 test('priority() survives malformed percent-encoding (H1)', () => {
   assert.equal(typeof priority(new URL('https://x.co.nz/100%-satisfaction'), 1), 'number');
   assert.equal(typeof priority(new URL('https://x.co.nz/a/%E0%A4%A'), 1), 'number');
 });
 
-test('priority() puts contact pages first and listing detail pages last', () => {
-  const contact = priority(new URL('https://x.nz/contact-us'), 1);
-  const plain = priority(new URL('https://x.nz/random'), 1);
-  const detail = priority(new URL('https://x.nz/used-cars/toyota-corolla-123'), 2);
-  assert.ok(contact < plain && plain < detail);
+test('priority() crawls level by level, likely-email pages first inside a level', () => {
+  const pri = (path: string, depth: number) => priority(new URL('https://x.nz' + path), depth);
+  assert.ok(pri('/random', 1) < pri('/other', 2), 'plain depth 1 before plain depth 2');
+  assert.ok(pri('/services', 1) < pri('/random', 1), 'a likely page before a plain one in the same level');
+  assert.ok(pri('/services', 2) > pri('/random', 1), 'but not before the level above');
+  assert.ok(pri('/random', 999) < pri('/random', 1000), 'levels never overlap, however deep');
+});
+
+test('priority(): contact pages take a fast lane at any depth, listing details wait until the end', () => {
+  const pri = (path: string, depth: number) => priority(new URL('https://x.nz' + path), depth);
+  assert.ok(pri('/locations/auckland/contact', 3) < pri('/random', 1), 'contact page at depth 3 before a plain depth-1 page');
+  assert.ok(pri('/contact', 1) < pri('/a/team', 2), 'the fast lane goes by depth too');
+  assert.ok(pri('/random', 5) < pri('/used-cars/toyota-corolla-123', 1), 'a listing detail after every other page');
+  assert.ok(pri('/blog/about-our-team', 1) > pri('/random', 9), 'a listing detail stays last even with a contact word');
+});
+
+test('priority(): in a section crawl, the section comes before the rest of the site', () => {
+  const sec = '/branches/auckland';
+  const pri = (path: string, depth: number) => priority(new URL('https://x.nz' + path), depth, sec);
+  assert.ok(pri('/branches/auckland/a/b', 3) < pri('/news', 1), 'in-section depth 3 before outside depth 1');
+  assert.ok(pri('/contact', 1) > pri('/branches/auckland/staff', 2), 'an outside contact page is not in the fast lane');
+  assert.ok(pri('/contact', 1) < pri('/careers', 1), 'but still first among the outside pages of its level');
+});
+
+test('priority(): what the crawl learnt about a path moves its pages', () => {
+  const u = new URL('https://x.nz/gallery/9');
+  assert.ok(priority(u, 2, null, { cold: true }) > priority(new URL('https://x.nz/random'), 9), 'a cold path goes after every normal page');
+  assert.ok(priority(new URL('https://x.nz/team/9'), 2, null, { cold: true }) < priority(new URL('https://x.nz/random'), 1), 'a contact page is never cold');
+  assert.ok(priority(u, 2, null, { hotParent: true }) < priority(u, 2), 'found on a page that gave new emails');
+  assert.ok(priority(u, 2, null, { warm: true }) < priority(u, 2), 'its path gave emails before');
+  assert.ok(priority(u, 2, null, { hotParent: true, warm: true }) > priority(new URL('https://x.nz/b'), 1), 'still within its level');
+});
+
+test('yieldPattern() and sitemapDepth()', () => {
+  assert.equal(yieldPattern(new URL('https://x.nz/Team/john')), '/team');
+  assert.equal(yieldPattern(new URL('https://x.nz/about')), null);
+  assert.equal(sitemapDepth(new URL('https://x.nz/p/q/r')), 3);
+  assert.equal(sitemapDepth(new URL('https://x.nz/')), 1);
+  assert.equal(sitemapDepth(new URL('https://x.nz/branches/auckland/staff'), '/branches/auckland'), 1);
+  assert.equal(sitemapDepth(new URL('https://x.nz/news/a'), '/branches/auckland'), 2);
 });
 
 test('normalizeInput()', () => {

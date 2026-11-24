@@ -14,7 +14,8 @@
     "db:migrate:dev": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:studio": "prisma studio",
-    "db:import": "node --import tsx scripts/db-import.ts"
+    "db:import": "node --import tsx scripts/db-import.ts",
+    "db:clear-pages": "node --import tsx scripts/clear-pages.ts"
   },
   "dependencies": {
     "@prisma/adapter-better-sqlite3": "7.10.1",

@@ -7,7 +7,7 @@ import { log } from './logger.js';
 import { allowed, blockReason, loadRobots, robotsAllow, sitemapsOf, type RobotsBlock, type RobotsRules } from './robots.js';
 import { NOT_MODIFIED, type Mode, type PageRecord, type PagesView } from './db/pages-repo.js';
 import { loadSitemapUrls } from './sitemap.js';
-import { baseHost, canonical, crawlable, inSection, pageKey, priority, sameSite, sectionPrefix } from './urls.js';
+import { baseHost, canonical, crawlable, inSection, pageKey, priority, sameSite, sectionPrefix, sitemapDepth, yieldPattern } from './urls.js';
 
 export { closeBrowser } from './browser.js';
 export { setHostConcurrency } from './http.js';
@@ -158,13 +158,21 @@ function makeRecord(f: Pick<Fetched, 'html' | 'url' | 'etag' | 'lastModified'>):
 
 type QueueItem = { url: string; pri: number; seq: number };
 
-/** Min-heap by priority, then insertion order (so equal priorities stay first-in, first-out). */
+/**
+ * Min-heap by priority, then insertion order (so equal priorities stay first-in, first-out). Pushing a queued URL
+ * again with a better priority moves it up: the old entry stays in the heap but is skipped when it comes out.
+ */
 class PageQueue {
   private heap: QueueItem[] = [];
+  private readonly best = new Map<string, number>(); // the live priority of each queued URL
   private seq = 0;
-  get size(): number { return this.heap.length; }
+  get size(): number { return this.best.size; }
+  has(url: string): boolean { return this.best.has(url); }
   private less(a: QueueItem, b: QueueItem): boolean { return a.pri < b.pri || (a.pri === b.pri && a.seq < b.seq); }
   push(url: string, pri: number): void {
+    const cur = this.best.get(url);
+    if (cur !== undefined && cur <= pri) return;
+    this.best.set(url, pri);
     const h = this.heap;
     h.push({ url, pri, seq: this.seq++ });
     for (let i = h.length - 1; i > 0;) {
@@ -175,6 +183,15 @@ class PageQueue {
     }
   }
   pop(): QueueItem | undefined {
+    for (;;) {
+      const top = this.popRaw();
+      if (!top) return undefined;
+      if (this.best.get(top.url) !== top.pri) continue; // superseded by a better entry, or already taken
+      this.best.delete(top.url);
+      return top;
+    }
+  }
+  private popRaw(): QueueItem | undefined {
     const h = this.heap;
     const top = h[0];
     const last = h.pop();
@@ -194,12 +211,17 @@ class PageQueue {
   }
 }
 
+/** A parent path counts as "cold" once this many of its pages gave no new email. */
+const COLD_AFTER = 8;
+
 /** One site's crawl in progress: robots rules, what has been seen and queued, and the emails found. */
 class SiteCrawl {
   readonly emails = new Map<string, EmailHit>();
   readonly seen = new Set<string>();
   readonly queue = new PageQueue();
   readonly depthOf = new Map<string, number>();
+  private readonly urlOf = new Map<string, string>(); // canonical key -> the URL it was queued as
+  private readonly yields = new Map<string, { fetched: number; hits: number }>(); // per parent path: pages fetched, pages with new emails
   pages = 0; // successful fetches
   reused = 0; // of `pages`, those taken from the category's earlier fetches
   attempts = 0;
@@ -209,30 +231,54 @@ class SiteCrawl {
   /** `origin` is the landing page's; `robots` are its rules. */
   constructor(readonly host: string, readonly origin: string, readonly robots: RobotsRules, private readonly maxDepth: number) {}
 
-  /** `again` re-queues a saved page, which is already in `seen`. */
-  enqueue(u: URL, depth: number, again = false): void {
+  /** `again` re-queues a saved page, which is already in `seen`. `hotParent`: the linking page gave new emails. */
+  enqueue(u: URL, depth: number, again = false, hotParent = false): void {
     if (this.maxDepth && depth > this.maxDepth) return;
     if (!crawlable(u, this.host)) return;
     const key = canonical(u);
-    if (this.seen.has(key) && !again) return;
+    if (this.seen.has(key) && !again) {
+      // found again by a shallower path while still waiting: move it up to that level
+      const queued = this.urlOf.get(key);
+      if (queued && this.queue.has(queued) && depth < (this.depthOf.get(queued) ?? Infinity)) {
+        this.depthOf.set(queued, depth);
+        this.queue.push(queued, this.priorityOf(new URL(queued), depth, hotParent));
+      }
+      return;
+    }
     // The site's other origins (www./bare host, http:, another port) are checked against their own robots.txt by allows().
     if (u.origin === this.origin && !allowed(this.robots, u.toString())) return;
     this.seen.add(key);
-    this.queue.push(u.toString(), priority(u, depth, this.section));
+    this.urlOf.set(key, u.toString());
+    this.queue.push(u.toString(), this.priorityOf(u, depth, hotParent));
     this.depthOf.set(u.toString(), depth);
   }
 
-  /** Records the page's emails and returns its links. */
-  ingest(rec: PageRecord): URL[] {
+  private priorityOf(u: URL, depth: number, hotParent: boolean): number {
+    const pat = yieldPattern(u);
+    const st = pat ? this.yields.get(pat) : undefined;
+    return priority(u, depth, this.section, { hotParent, warm: !!st && st.hits > 0, cold: !!st && st.hits === 0 && st.fetched >= COLD_AFTER });
+  }
+
+  /** Records the page's emails and returns its links, and whether the page gave an email not seen before on this site. */
+  ingest(rec: PageRecord): { links: URL[]; hot: boolean } {
     const link = rec.url;
     const u = new URL(link);
     const title = this.section && inSection(u, this.section) && canonical(u) !== this.landingKey ? rec.title : undefined;
+    const before = this.emails.size;
     for (const f of rec.emails) merge(this.emails, f.email, { name: f.name, link, pageTitle: title, source: f.source, nameFrom: f.nameFrom });
+    const hot = this.emails.size > before;
+    const pat = yieldPattern(u);
+    if (pat) {
+      const st = this.yields.get(pat) ?? { fetched: 0, hits: 0 };
+      st.fetched++;
+      if (hot) st.hits++;
+      this.yields.set(pat, st);
+    }
     const links: URL[] = [];
     for (const l of rec.links) {
       try { links.push(new URL(l, link)); } catch { /* ignore */ }
     }
-    return links;
+    return { links, hot };
   }
 
   /** Whether robots.txt lets us fetch `url`, by the rules of its own origin (loaded once per origin for the run). */
@@ -335,7 +381,8 @@ async function runQueue(c: SiteCrawl, fetcher: Fetcher, maxPages: number, opts: 
         }
         c.pages++;
         const d = (c.depthOf.get(item.url) ?? 1) + 1;
-        for (const l of c.ingest(got.rec)) c.enqueue(l, d);
+        const { links, hot } = c.ingest(got.rec);
+        for (const l of links) c.enqueue(l, d, false, hot);
       } catch (err) {
         // one bad page must never take the whole site down
         log.debug({ url: item.url, err }, 'page processing failed');
@@ -399,7 +446,7 @@ async function crawl(
     if (opts.pages && sameSite(landing, new URL(start).hostname)) {
       for (const u of new Set([start, first.url])) await opts.pages.store.put(opts.pages.mode, pageKey(new URL(u)), rec, opts.pages.cutoff);
     }
-    for (const l of c.ingest(rec)) c.enqueue(l, 1);
+    for (const l of c.ingest(rec).links) c.enqueue(l, 1);
   } catch (err) {
     log.debug({ url: first.url, err }, 'page processing failed');
   }
@@ -409,7 +456,7 @@ async function crawl(
     for (const s of sm) {
       try {
         const u = new URL(s);
-        if (!c.section || inSection(u, c.section)) c.enqueue(u, 1);
+        if (!c.section || inSection(u, c.section)) c.enqueue(u, sitemapDepth(u, c.section));
       } catch { /* ignore */ }
     }
   }
