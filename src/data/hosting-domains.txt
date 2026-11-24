@@ -1,0 +1,19 @@
+# Website builders and hosting platforms: many unrelated businesses share these domains, so rows on them are never
+# treated as one chain by scripts/split-chains.py (they stay in the shops list). One domain per line as split-chains'
+# dom() reduces a host (`wixsite.com`, `edu.au` for every school); `#` starts a comment. Not a blocklist: these sites
+# are kept (weak, but a business's own). Platforms that are never a business's own site go in blocked-domains.txt.
+square.site
+wixsite.com
+wix.com
+weebly.com
+godaddysites.com
+myshopify.com
+squarespace.com
+wordpress.com
+blogspot.com
+business.site
+poi.place
+placeweb.site
+websyte.com.au
+lifeintouch.net
+edu.au

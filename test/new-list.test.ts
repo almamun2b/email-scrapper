@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildList, currentListName, isBlocked, nextListName } from '../scripts/new-list.js';
+import { blockDomains, buildList, currentListName, isBlocked, nextListName } from '../scripts/new-list.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'scraper-newlist-'));
 
@@ -48,6 +48,47 @@ test('isBlocked: matches the registrable domain, not lookalikes', () => {
   assert.equal(isBlocked('http://clunesps.vic.edu.au'), true);
   assert.equal(isBlocked('https://www.ozfoodhunter.com.au/euro-pizza'), true);
   assert.equal(isBlocked('https://forestopizza.square.site'), false);
+});
+
+test('isBlocked: booking platforms and short links from the data file, lookalike business names allowed', () => {
+  assert.equal(isBlocked('https://abnb.me/x1y2'), true);
+  assert.equal(isBlocked('https://www.stayz.com.au/holiday-rental/p123'), true);
+  assert.equal(isBlocked('https://www.airbnb.co.nz/rooms/9'), true);
+  assert.equal(isBlocked('http://www.marulanstayz.com/'), false);
+  assert.equal(isBlocked('http://www.dalblairbnb.com.au'), false);
+});
+
+test('blockDomains: --block adds registrable domains from domains, hosts or URLs', () => {
+  assert.equal(isBlocked('https://listings.someplatform.com.au/a'), false);
+  blockDomains(['https://www.someplatform.com.au/x', ' OTHERPLATFORM.co.nz ', '']);
+  assert.equal(isBlocked('https://listings.someplatform.com.au/a'), true);
+  assert.equal(isBlocked('https://otherplatform.co.nz/'), true);
+  assert.equal(isBlocked('https://someplatformpizza.com.au/'), false);
+});
+
+test('buildList: reports shared domains with their row and name counts', () => {
+  const dir = tmp();
+  const cand = path.join(tmp(), 'shared.csv');
+  const rows = ['name,website'];
+  for (let i = 0; i < 6; i++) rows.push(`Place ${i},https://listings.example-host.com.au/p${i}`);
+  for (let i = 0; i < 5; i++) rows.push(`Acme Store,https://www.acme.com.au/stores/s${i}`);
+  rows.push('Solo,https://solo.com.au');
+  fs.writeFileSync(cand, rows.join('\n'));
+  const r = buildList(dir, 'x', 'au', cand);
+  assert.deepEqual(r.shared, [{ domain: 'example-host.com.au', rows: 6, names: 6 }, { domain: 'acme.com.au', rows: 5, names: 1 }]);
+});
+
+test('buildList: reports platform-looking hosts at any row count, not a business on its own app. domain', () => {
+  const cand = path.join(tmp(), 'hosts.csv');
+  fs.writeFileSync(cand, ['name,website', 'Cafe A,https://app.ordering-host.com/a', 'Cafe B,https://app.ordering-host.com/b',
+    'Motel C,https://bookings.booking-host.com.au/c', 'Plain,https://plain.com.au', 'Own App,https://app.com.au',
+    'Shop,https://www.myshop.com.au'].join('\n'));
+  const r = buildList(tmp(), 'x', 'au', cand);
+  assert.deepEqual(r.platformHosts, [
+    { host: 'app.ordering-host.com', domain: 'ordering-host.com', rows: 2 },
+    { host: 'bookings.booking-host.com.au', domain: 'booking-host.com.au', rows: 1 },
+  ]);
+  assert.equal(r.rows.length, 6); // report only: nothing is dropped
 });
 
 test('currentListName / append: later batches target the numbered file, never the base list', () => {

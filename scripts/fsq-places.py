@@ -12,7 +12,7 @@ One-time setup: accept the dataset at https://huggingface.co/datasets/foursquare
 https://huggingface.co/settings/tokens, and put HF_TOKEN=hf_... in the repo's git-ignored .env (or export it).
 
   python3 scripts/fsq-places.py extract AU,NZ [--release=latest|2026-10-15] [--refresh]
-  python3 scripts/fsq-places.py list-categories <CC> <keyword> [--bbox=west,south,east,north] [--release=...]
+  python3 scripts/fsq-places.py list-categories <CC> <regex> [--bbox=west,south,east,north] [--release=...]
   python3 scripts/fsq-places.py query <CC> <out.csv> --category=<regex> [--category=<regex> ...] [--name=<regex>]
                                       [--bbox=west,south,east,north] [--include-no-website] [--release=...]
 
@@ -172,7 +172,9 @@ def list_categories(a):
       SELECT label, count(*) AS places, count(*) FILTER (WHERE {HAS_WEBSITE}) AS with_website FROM (
         SELECT unnest(fsq_category_labels) AS label, website FROM read_parquet(?)
         {('WHERE ' + ' AND '.join(where)) if where else ''}
-      ) WHERE label ILIKE ? GROUP BY 1 ORDER BY 2 DESC""", [glob, *params, f'%{a.keyword}%']).fetchall()
+      ) WHERE regexp_matches(label, ?, 'i') GROUP BY 1 ORDER BY 2 DESC""", [glob, *params, a.keyword]).fetchall()
+    if not rows:
+        print(f'no category labels match {a.keyword!r}')
     for label, places, with_website in rows:
         print(f'{label}\t{places} places\t{with_website} with website')
 
@@ -211,7 +213,7 @@ def main(argv=None):
     e.add_argument('--release', default='latest')
     e.add_argument('--refresh', action='store_true')
     e.set_defaults(fn=extract)
-    lc = sub.add_parser('list-categories', help='category labels containing a keyword, with counts (local cache)')
+    lc = sub.add_parser('list-categories', help='category labels matching a regex (case-insensitive; a plain word works), with counts (local cache)')
     lc.add_argument('country')
     lc.add_argument('keyword')
     lc.add_argument('--bbox')

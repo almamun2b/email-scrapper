@@ -11,6 +11,8 @@ Used to name emails (see README "How names are chosen"). The big lists are gener
 | `role-words.txt` | words that make a mailbox a role or office, not a person (senator, workshop, kundendienst …) | hand-made, plus local parts found on 15+ domains in our stored emails, reviewed by eye |
 | `place-words.txt` | places that are also given names (sydney, preston) | hand-made |
 | `name-words.txt` | vocabulary and weights for splitting `anytimefitness` into words | words from our scraped business names and input name columns, the lists above, and the English dictionary (SCOWL, `/usr/share/dict/american-english` and `british-english`, 4 to 14 lowercase letters) |
+| `blocked-domains.txt` | domains that are never a business's own website (social, directories, booking, ordering, marketplaces), for any sector; dropped by `scripts/new-list.ts` and `scripts/validate-lists.ts`, never treated as a chain by `scripts/split-chains.py` | hand-made, grouped by kind of platform; new ones come from `new-list.ts`'s shared-domains report |
+| `hosting-domains.txt` | website builders and hosting platforms (wixsite, squarespace …) whose rows `scripts/split-chains.py` never treats as one chain | hand-made |
 
 ## Attribution and notices
 

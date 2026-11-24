@@ -2,11 +2,12 @@
  * Checks website lists before they are scraped: invalid URLs, platform/social/directory/.edu sites and duplicates
  * (same host + path, as `readSites()` dedupes) inside a file and across the files of a category folder.
  *
- *   npx tsx scripts/validate-lists.ts <category-dir|file.csv>... [--write] [--only-country[=cc]]
+ *   npx tsx scripts/validate-lists.ts <category-dir|file.csv>... [--write] [--only-country[=cc]] [--block=a.com,b.com]
  *   npx tsx scripts/validate-lists.ts websites/cafes-au websites/cafes-nz --only-country
  *
  * `--only-country` also flags sites whose domain ends in another country's code (generic domains and the target
  * country's own stay). The country is the `<cc>` of each file name (`cafes.au.csv`), or `=cc` for every file.
+ * Platforms are the domains in src/data/blocked-domains.txt, plus any given with `--block=` (as in new-list.ts).
  *
  * A dry run by default. `--write` rewrites the offending files without those rows, but only files that are not in
  * `HEAD` yet (lists that were already committed are never edited, owner rule); a duplicate is removed from the
@@ -19,7 +20,7 @@ import { pathToFileURL } from 'node:url';
 import { stringify } from 'csv-stringify/sync';
 import { readSites, siteKey } from '../src/input.js';
 import { ROOT } from '../src/paths.js';
-import { foreignTld, isBlocked } from './new-list.js';
+import { blockDomains, foreignTld, isBlocked } from './new-list.js';
 
 export interface FileReport {
   file: string;
@@ -79,9 +80,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const write = args.includes('--write');
   const onlyArg = args.find((a) => a === '--only-country' || a.startsWith('--only-country='));
   const country = onlyArg ? (onlyArg.split('=')[1]?.toLowerCase() ?? true) : undefined;
+  blockDomains(args.filter((a) => a.startsWith('--block=')).flatMap((a) => a.slice('--block='.length).split(',')));
   const targets = args.filter((a) => !a.startsWith('--'));
   if (!targets.length) {
-    console.error('usage: validate-lists.ts <category-dir|file.csv>... [--write] [--only-country[=cc]]');
+    console.error('usage: validate-lists.ts <category-dir|file.csv>... [--write] [--only-country[=cc]] [--block=a.com,b.com]');
     process.exit(2);
   }
   for (const t of targets) {
