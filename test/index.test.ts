@@ -445,6 +445,26 @@ test('--summary-only skips an interrupted list unless --include-interrupted, whi
   await db.close();
 });
 
+test('planRetries leaves a queue alone once its attempts have used up --max-pages (the row would resume with +0 pages every run)', () => {
+  const emails = [{ email: 'a@b.nz', name: null, link: 'x' }];
+  const st = { queued: [['https://n.nz/q', 2]] as [string, number][], limited: [['https://n.nz/l', 2]] as [string, number][], attempts: 17135 };
+  const big = site('big', { v: 3, emails, budgetQueued: 16, rateLimited: 1, resume: st });
+  const owed = site('owed', { v: 3, emails, budgetQueued: 16, resume: { ...st, queued: [], limited: [], browser: 'no-emails' } });
+  const small = site('small', { v: 3, emails, budgetQueued: 16, resume: { ...st, attempts: 100 } });
+  const done = new Map([['big', big], ['owed', owed], ['small', small]]);
+  const flags = { failed: false, rateLimited: true, budget: true };
+  assert.deepEqual([...planRetries(done, { ...flags, maxPages: 2000 }).resume.keys()].sort(), ['owed', 'small'], 'big has used the cap up; a browser phase still owed needs no page cap');
+  assert.deepEqual([...planRetries(done, { ...flags, maxPages: 0 }).resume.keys()].sort(), ['big', 'owed', 'small'], '0 = unlimited');
+  assert.deepEqual([...planRetries(done, flags).resume.keys()].sort(), ['big', 'owed', 'small'], 'no cap given');
+  // the failed attempt of a rate-limited page is given back, so a cap that is used up by exactly that page still leaves room
+  const edge = site('edge', { v: 3, emails, rateLimited: 1, resume: { queued: [], limited: [['https://n.nz/l', 2]], attempts: 2000 } });
+  assert.deepEqual(Object.fromEntries(planRetries(new Map([['edge', edge]]), { failed: false, rateLimited: true, budget: false, maxPages: 2000 }).resume), { edge: { budget: false, limited: true, capped: false } });
+  // --retry-capped with a cap the row has not outgrown still continues it
+  const capped = site('c', { v: 3, emails, capQueued: 30, resume: { queued: [['https://c/q', 2]], limited: [], attempts: 400, capped: true } });
+  assert.deepEqual([...planRetries(new Map([['c', capped]]), { failed: false, rateLimited: false, budget: false, capped: true, maxPages: 800 }).resume.keys()], ['c']);
+  assert.equal(planRetries(new Map([['c', capped]]), { failed: false, rateLimited: false, budget: false, capped: true, maxPages: 400 }).resume.size, 0);
+});
+
 test('--retry-capped needs a higher --max-pages, and picks only rows stopped by the page cap (F4)', () => {
   assert.throws(() => retryOptions(parseArgs(['--retry-capped'])), /--max-pages/);
   assert.equal(retryOptions(parseArgs(['--retry-capped', '--max-pages=800'])).capped, true);

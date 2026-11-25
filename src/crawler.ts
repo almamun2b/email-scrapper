@@ -4,7 +4,7 @@ import { makeBrowserFetcher, firstLine, type Fetched, type Fetcher, type Validat
 import { businessName, demoteRolePrefixes, demoteSharedPageNames, extractFromDom, isGenericTitle, looksJsRendered, type EmailSource, type Found } from './extract.js';
 import { httpGet, type FailKind } from './http.js';
 import { log } from './logger.js';
-import { allowed, blockReason, loadRobots, robotsAllow, sitemapsOf, type RobotsBlock, type RobotsRules } from './robots.js';
+import { allowed, blockReason, loadRobots, ROBOTS_UNAVAILABLE, robotsAllow, sitemapsOf, type RobotsBlock, type RobotsRules } from './robots.js';
 import { NOT_MODIFIED, type Mode, type PageRecord, type PagesView } from './db/pages-repo.js';
 import { loadSitemapUrls } from './sitemap.js';
 import { baseHost, canonical, crawlable, inSection, pageKey, priority, sameSite, sectionPrefix, sitemapDepth, yieldPattern } from './urls.js';
@@ -676,8 +676,13 @@ export async function resumeSite(prev: SiteResult, parts: ResumeParts, options: 
   const landing = new URL(prev.finalUrl);
   const robots = await loadRobots(landing.origin);
   if (!allowed(robots, prev.finalUrl)) {
-    log.info({ url: prev.finalUrl }, `robots.txt now disallows ${prev.finalUrl}; keeping the earlier result`);
-    return prev;
+    // A Disallow is permanent (owner rule): drop the leftovers so no --retry-* flag picks this row again. A 5xx robots.txt is
+    // temporary, so that row stays as it was for a later run.
+    const permanent = robots !== ROBOTS_UNAVAILABLE;
+    log.info({ url: prev.finalUrl }, `robots.txt ${permanent ? 'now disallows' : 'is unavailable for'} ${prev.finalUrl}; keeping the earlier result${permanent ? ' and dropping its saved queue' : ''}`);
+    if (!permanent) return prev;
+    const { resume: _resume, budgetQueued: _budget, capQueued: _cap, rateLimited: _limited, ...kept } = prev;
+    return kept;
   }
 
   const c = new SiteCrawl(landing.hostname, landing.origin, robots, opt.maxDepth);

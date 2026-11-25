@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 import { page, startServer, type Route } from './helpers/server.js';
 import { untilAborted } from '../src/abort.js';
 import { makeBrowserFetcher } from '../src/browser.js';
-import { failedRetry, planRetries } from '../src/cache.js';
+import { budgetRetry, failedRetry, planRetries, rateLimitedRetry } from '../src/cache.js';
 import { closeBrowser, mergeResults, resumeSite, scrapeSite, type SiteResult } from '../src/crawler.js';
 import { hostGapMs, httpGet, resetHostPacing, setCrawlDelay } from '../src/http.js';
 import { Db } from '../src/db/open.js';
@@ -369,12 +369,29 @@ test('resumeSite carries the parts it was not asked to do over to the next run',
   }
 });
 
-test('resumeSite keeps the earlier result when robots.txt now disallows the site', async () => {
+test('resumeSite keeps the earlier emails but drops the saved queue when robots.txt now disallows the site', async () => {
   const s = await startServer({ '/robots.txt': { type: 'text/plain', body: 'User-agent: *\nDisallow: /\n' }, '/q': page('<p>q@acme.co.nz</p>') });
   try {
     const prev = savedRow(s.url);
-    assert.equal(await resumeSite(prev, { budget: true, limited: true }, NO_BROWSER), prev);
+    const r = await resumeSite(prev, { budget: true, limited: true }, NO_BROWSER);
+    assert.deepEqual(r.emails, prev.emails);
+    assert.equal(r.pages, prev.pages);
+    assert.equal(r.resume, undefined);
+    assert.equal(r.budgetQueued, undefined);
+    assert.equal(r.rateLimited, undefined);
+    assert.equal(budgetRetry(r), false, 'no later --retry-budget-queued picks it again');
+    assert.equal(rateLimitedRetry(r), false);
     assert.ok(!s.hits.includes('/q'));
+  } finally {
+    await s.close();
+  }
+});
+
+test('resumeSite leaves the row as it was when robots.txt answers 5xx (temporary)', async () => {
+  const s = await startServer({ '/robots.txt': { status: 503, type: 'text/plain', body: 'down' }, '/q': page('<p>q@acme.co.nz</p>') });
+  try {
+    const prev = savedRow(s.url);
+    assert.equal(await resumeSite(prev, { budget: true, limited: true }, NO_BROWSER), prev);
   } finally {
     await s.close();
   }

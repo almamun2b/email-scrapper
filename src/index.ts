@@ -5,6 +5,7 @@ import path from 'node:path';
 import pLimit from 'p-limit';
 import type { LevelWithSilent } from 'pino';
 import { DEFAULT_REVALIDATE_DAYS, parseArgs, rawFlag, RETRY_FLAGS, retryOptions, skipReason, suffixFilter, USAGE } from './cli.js';
+import type { RetryFlags } from './cache.js';
 import { ensureBrowser } from './browser.js';
 import { closeBrowser, DEFAULT_OPTIONS, QUICK_OPTIONS, setHostConcurrency } from './crawler.js';
 import { initFileLogging, installProcessHandlers, log, LOG_DIR, parseLevel, runId, withLogContext } from './logger.js';
@@ -39,7 +40,7 @@ async function main() {
   const force = flags.has('force');
   const ignoreRobotDisallow = flags.has('ignore-robot-disallow');
   const retryOpts = retryOptions(parsed);
-  const retry = retryOpts.failed || retryOpts.rateLimited || retryOpts.budget || retryOpts.capped ? { ...retryOpts, ignoreRobotDisallow } : null;
+  const retry: RetryFlags | null = retryOpts.failed || retryOpts.rateLimited || retryOpts.budget || retryOpts.capped ? { ...retryOpts, ignoreRobotDisallow } : null;
   const summaryOnly = flags.has('summary-only'); // rebuild CSV + summary log from the cache, no scraping
   if (summaryOnly && retry) throw new Error(`--summary-only rebuilds outputs without crawling; it can't be used with --${RETRY_FLAGS.filter((f) => flags.has(f)).join(', --')}`);
   const parallelFiles = flags.has('parallel-files'); // several lists scrape at once, sharing one --concurrency pool
@@ -77,6 +78,7 @@ async function main() {
     filter,
     ...(ignoreRobotDisallow ? { ignoreRobotDisallow: true } : {}),
   };
+  if (retry) retry.maxPages = opts.maxPages;
   setHostConcurrency(opts.hostConcurrency);
   await beginRun(opts);
   log.info({ argv: process.argv.slice(2), options: opts, node: process.version, logDir: path.relative(ROOT, LOG_DIR) }, `Run ${runId} started (pid ${process.pid})`);

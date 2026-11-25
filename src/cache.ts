@@ -37,6 +37,7 @@ export interface RetryFlags {
   budget: boolean;
   capped?: boolean;
   ignoreRobotDisallow?: boolean; // --retry-failed also re-crawls sites stored as robots-disallowed
+  maxPages?: number; // this run's --max-pages (0 = unlimited): a saved queue isn't continued once its attempts have used the cap up
 }
 
 export interface RetryPlan {
@@ -60,6 +61,14 @@ export function planRetries(done: Map<string, SiteResult>, flags: RetryFlags): R
     const parts: ResumeParts = { budget: flags.budget && budgetRetry(r), limited: flags.rateLimited && rateLimitedRetry(r), capped: !!flags.capped && cappedRetry(r) };
     if (!parts.budget && !parts.limited && !parts.capped) continue;
     const s = r.resume;
+    // resumeSite() fetches nothing for a queue whose attempts have already used up --max-pages (the row keeps its marker,
+    // so every later run would pick it again): leave such rows alone. A browser phase still owed can run without the cap.
+    const cap = flags.maxPages ?? 0;
+    if (s && cap > 0) {
+      if (s.attempts >= cap && !s.browser) { parts.budget = false; parts.capped = false; }
+      if (s.attempts - s.limited.length >= cap) parts.limited = false;
+      if (!parts.budget && !parts.limited && !parts.capped) continue;
+    }
     // A capped row always has its queue saved, so only the other parts can send a row back to a full re-crawl.
     const saved = (!parts.budget || !!((s?.queued.length && !s.capped) || s?.browser || (s?.capped && parts.capped))) && (!parts.limited || !!s?.limited.length);
     if (saved) {
