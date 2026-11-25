@@ -85,6 +85,28 @@ still in `scraper.db-wal` into the main file and empties the WAL, so the size sh
 old pages gone and don't care about the file size. The freed space stays inside the file and new pages fill it
 first, so the file stops growing until that space is used up.
 
+## Moving results after a category is re-sorted
+
+When the lists of a category are renamed or re-sorted into another folder (`websites/<old>/` → `websites/<new>/`), the
+stored results stay under the old list names and a scrape of the new lists would crawl those sites again.
+`npm run db:move-results` (`scripts/move-results.ts`) copies them over:
+
+```bash
+npm run db:move-results -- --from=entertainments-au --to=theme-park-au          # dry run: per target list, what would move
+npm run db:move-results -- --from=entertainments-au --to=theme-park-au --write  # back up, then move
+```
+
+- Every stored site of the `--from` lists (newest generation; copies in several lists merged with `mergeResults`) is
+  matched to the target lists' input by `siteKey()` (host without `www.` + path) and stored with `SitesRepo.append`
+  under the target's own URL, in the target's current generation (1 for a new list). The next plain scrape of that
+  list counts those sites as done.
+- Target lists that already have an output CSV are skipped (their next scrape opens a new generation), and so are
+  sites the target already holds, so running it twice changes nothing.
+- A source list whose input file is gone and whose last scrape is unfinished gets a `list.end` (status `moved`, a
+  summary naming the target lists), so runs stop reporting it as interrupted. The source rows stay.
+- `--write` is refused while a scrape runs, makes `results/db/scraper.backup-<time>.db` first (`VACUUM INTO`, about
+  the size of the database; `--no-backup` skips it) and records the move as its own run.
+
 ## Changing the schema
 
 1. Edit `prisma/schema.prisma`.

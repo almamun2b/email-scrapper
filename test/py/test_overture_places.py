@@ -122,5 +122,21 @@ class OverturePlaces(unittest.TestCase):
         self.assertNotIn('local cache', err)
 
 
+
+class CountryBoxes(unittest.TestCase):
+    def test_boxes_come_from_the_country_table(self):
+        self.assertEqual(ov.BBOX['AU'], (112, -44, 154.5, -9), 'the hand-tuned AU box is kept')
+        self.assertEqual(ov.BBOX['NZ'], (166, -47.5, 179, -34))
+        self.assertIn('CA', ov.BBOX, 'any country with a shape has a box')
+
+    def test_missing_or_broken_table_gives_no_boxes(self):
+        with tempfile.TemporaryDirectory() as d:
+            bad = Path(d) / 'countries.json'
+            bad.write_text('{not json')
+            self.assertEqual(ov.load_boxes(bad), {})
+            self.assertEqual(ov.load_boxes(Path(d) / 'missing.json'), {})
+            bad.write_text('{"XX": {"bbox": null}, "YY": {"bbox": [1, 2, 3, 4]}}')
+            self.assertEqual(ov.load_boxes(bad), {'YY': (1, 2, 3, 4)})
+
 if __name__ == '__main__':
     unittest.main()

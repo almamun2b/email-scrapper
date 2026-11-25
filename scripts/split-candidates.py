@@ -18,7 +18,13 @@ A category regex is tried on the category as written and with `_` read as a spac
     and transportation, ...). Use it whenever a name word is broad ('express', 'custom', 'removal', 'forward'): without
     it a dance studio called "Express" lands in a couriers list. Give it more than once to widen the gate; the values are
     OR-combined and `generic` can be one of them (`--name-if-category=generic --name-if-category='b2b.cleaning'`).
---sample=N  print N random rows per list next to its count (default 3, 0 = none), for a quick spot-check.
+--sample=N  print N random rows per list next to its count (default 3, 0 = none), for a quick spot-check, and up to N of
+    the rows that came in only by a name word (with their category): that is where noise comes from ("Zoo Advertising |
+    professional_service" in a zoos list), so read those first and add --drop / --drop-name rules.
+--categories-from=<csv>  (repeatable) fill an empty category from other candidate files that have one, by host + path, else
+    by domain: re-sorts an existing plain name,website list into typed lists with the same --list rules (pass the list as
+    the input and the Overture / Foursquare / OSM / Wikidata pulls of the same places here). Rows still without a category
+    match by name only, or go to unmatched.csv.
 Rows without a website are skipped. Writes <out-dir>/<list>.csv (name,website,category) per list that got rows and
 <out-dir>/unmatched.csv (rows no rule took) and <out-dir>/dropped.csv (rows a --drop / --drop-name removed, with the
 pattern text that hit in a `reason` column), and prints the count per list, the most common unmatched categories and the
@@ -91,16 +97,49 @@ def name_counts(category):
 
 
 def pick(category, name):
+    """(list, 'category' | 'name') for the first rule that fits, else (None, None)."""
     for lst, cat, nm in rules:
         if cat and cat_fits(cat, category):
-            return lst
+            return lst, 'category'
         if nm and nm.search(name) and name_counts(category):
-            return lst
-    return None
+            return lst, 'name'
+    return None, None
+
+
+SECOND_LEVEL = {'com', 'net', 'org', 'gov', 'govt', 'edu', 'co', 'ac', 'asn', 'id', 'or', 'ne', 'go', 'gob', 'gouv', 'nom', 'school', 'mil', 'ltd', 'plc'}
+
+
+def site_keys(url):
+    """(host + path, registrable domain) of a URL, lower case, without www. and trailing slash (a light registrable-domain
+    guess: the last three labels for example.com.au / example.co.nz / example.co.uk, else the last two)."""
+    u = re.sub(r'^[a-z][a-z0-9+.-]*://', '', url.strip().lower()).split('#')[0].split('?')[0]
+    host, _, path = u.partition('/')
+    host = re.sub(r'^www\.', '', host.split(':')[0])
+    labels = host.split('.')
+    domain = '.'.join(labels[-3:]) if len(labels) >= 3 and labels[-2] in SECOND_LEVEL and len(labels[-1]) == 2 else '.'.join(labels[-2:])
+    return host + ('/' + path.rstrip('/') if path.rstrip('/') else ''), domain
+
+
+def load_categories(files):
+    """host+path -> category and domain -> category from candidate files (the first non-empty category of each wins)."""
+    by_key, by_domain = {}, {}
+    for f in files:
+        with open(f, newline='') as fh:
+            for r in csv.DictReader(fh):
+                site, cat = (r.get('website') or '').strip(), (r.get('category') or '').strip()
+                if not site or not cat:
+                    continue
+                key, domain = site_keys(site)
+                by_key.setdefault(key, cat)
+                by_domain.setdefault(domain, cat)
+    return by_key, by_domain
 
 
 lists = collections.defaultdict(list)
+by_name = collections.defaultdict(list)
 unmatched, dropped, no_site = [], [], 0
+known_keys, known_domains = load_categories(opt('--categories-from'))
+filled = collections.Counter()
 for f in inputs:
     with open(f, newline='') as fh:
         for r in csv.DictReader(fh):
@@ -109,12 +148,20 @@ for f in inputs:
                 no_site += 1
                 continue
             name, raw = (r.get('name') or '').strip(), (r.get('category') or '').strip()
+            if not raw and (known_keys or known_domains):
+                key, domain = site_keys(site)
+                if key in known_keys:
+                    raw = known_keys[key]; filled['site'] += 1
+                elif domain in known_domains:
+                    raw = known_domains[domain]; filled['domain'] += 1
             category = (raw, norm(raw))
             row = {'name': name, 'website': site, 'category': raw}
             if (reason := drop_reason(category, name)):
                 dropped.append({**row, 'reason': reason})
-            elif (lst := pick(category, name)):
-                lists[lst].append(row)
+            elif (picked := pick(category, name))[0]:
+                lists[picked[0]].append(row)
+                if picked[1] == 'name':
+                    by_name[picked[0]].append(row)
             else:
                 unmatched.append(row)
 
@@ -131,10 +178,15 @@ for lst, _, _ in rules:
         continue
     seen_lists.add(lst)
     rows = lists.get(lst, [])
-    print(f'{lst}: {len(rows)}')
+    named = by_name.get(lst, [])
+    print(f'{lst}: {len(rows)}' + (f' ({len(named)} only by a name word)' if named else ''))
     for r in rng.sample(rows, min(sample_n, len(rows))):
         print(f"    {r['name'][:50]} | {r['website'][:60]} | {r['category'][:50]}")
+    for r in rng.sample(named, min(sample_n, len(named))):
+        print(f"    name only: {r['name'][:50]} | {r['website'][:60]} | {r['category'][:50] or '(no category)'}")
 print(f'dropped {len(dropped)}, unmatched {len(unmatched)}, without website {no_site} -> {out_dir}/')
+if known_keys or known_domains:
+    print(f"--categories-from: filled {filled['site']} categories by site, {filled['domain']} by domain")
 top = collections.Counter(r['category'] or '(none)' for r in unmatched).most_common(15)
 if top:
     print('most common unmatched categories: ' + ', '.join(f'{c} {n}' for c, n in top))

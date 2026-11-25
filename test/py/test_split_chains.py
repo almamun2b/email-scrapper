@@ -54,13 +54,27 @@ class SplitChains(unittest.TestCase):
         self.assertIn('https://www.yelp.com/x', kept)
         self.assertIn('acme.com.au 3/3', out)
 
-    def test_second_batch_appends_to_the_unscraped_numbered_file(self):
-        write(self.dir / 'freight-chains.au.csv', [('Old', 'https://old.com.au')])
+    def scrape(self, name):
+        out = Path(self.tmp.name) / 'results' / 'emails' / 'freight-au'
+        out.mkdir(parents=True, exist_ok=True)
+        (out / name).write_text('name,email,website,link\n')
+
+    def test_rows_join_the_newest_file_until_it_is_scraped(self):
+        base = self.dir / 'freight-chains.au.csv'
+        base.write_bytes(b'name,website\nOld,https://old.com.au\n')  # LF file, as new-list.ts writes it
         self.run_split()
-        self.assertTrue((self.dir / 'freight-chains-2.au.csv').exists())
+        self.assertFalse((self.dir / 'freight-chains-2.au.csv').exists(), 'the unscraped base list is added to')
+        self.assertIn('https://acme.com.au/perth', read(base))
+        self.assertNotIn(b'\r\n', base.read_bytes(), "appended rows keep the file's own line ending")
+        self.scrape('freight-chains.au.csv')
         write(self.shops, [('Acme Couriers Darwin', 'https://acme.com.au/darwin')])  # known chain domain, one row
         self.run_split()
-        self.assertIn('https://acme.com.au/darwin', read(self.dir / 'freight-chains-2.au.csv'))
+        self.assertIn('https://acme.com.au/darwin', read(self.dir / 'freight-chains-2.au.csv'), 'a scraped file is never added to')
+        self.assertNotIn('https://acme.com.au/darwin', read(base))
+        write(self.shops, [('Acme Couriers Cairns', 'https://acme.com.au/cairns')])
+        self.run_split()
+        self.assertIn('https://acme.com.au/cairns', read(self.dir / 'freight-chains-2.au.csv'))
+        self.assertFalse((self.dir / 'freight-chains-3.au.csv').exists())
 
     def test_wrong_argument_order_changes_nothing(self):
         # <dir> <file> <file> <base> <cc>: the base lands in the cc slot and the cc check fails before any file is written

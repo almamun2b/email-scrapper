@@ -10,8 +10,10 @@ files themselves (names, numbering, what counts as a site) are in [AGENTS.md](..
 |---|---|---|---|---|
 | 1 | **Overture Maps** (public parquet on S3) | `scripts/overture-places.py` | Bulk: thousands per country, most with a website | Free, needs `pip3 install --user duckdb`. Remote: ~8-15 min per country per query; after `extract AU,NZ` (once per release, one remote scan into the git-ignored `data/overture/`) every query is local and takes seconds |
 | 2 | **OpenStreetMap**: Overpass API | `scripts/fetch-osm-places.ts` | Fewer sites, good local coverage | Free; public servers time out or refuse (retry later, it resumes) |
-| 2b | OpenStreetMap: Geofabrik extract | `scripts/pbf-places.py` | Same data as 2, no Overpass needed | Download a `.pbf`, needs `pip install osmium` |
+| 2b | OpenStreetMap: Geofabrik extract | `scripts/pbf-places.py` | Same data as 2, no Overpass needed; give a country code (`NZ`) instead of a file to use the newest extract in `data/osm-pbf/` | Download the country `.pbf` once (the script prints the Geofabrik URL from `src/data/countries.json`; NZ ~0.4 GB, AU ~1 GB), needs `pip install --user osmium` |
 | 2c | **Foursquare OS Places** (free, gated parquet on Hugging Face) | `scripts/fsq-places.py` | Similar bulk to Overture, its own place database; consumer venues (food, shops) strong, trades weaker; also has an `email` field (not used yet, see below) | Free (HF account + accept the dataset once, `HF_TOKEN`). `extract` reads the whole table remotely once (~20–40 min, several countries in one scan) into `data/fsq/`; every later `query` is local and takes seconds |
+| 2d | **Wikidata** (SPARQL, public) | `scripts/wikidata-places.ts` | Notable places only (zoos, theme parks, aquariums, museums, universities): tens per country, all with an official website | Free, no key; one request per class (`--class=Q…`, subclasses included; `--find-class='<words>'` looks up ids). Fills gaps of 1–2c |
+| 2e | **Member and association maps** (zoo, industry or club associations) | none (a short `curl` + parse) | Tens of verified sites per country | Many "find a member" pages are map apps that load from a public JSON API (the ZAA map reads a WordPress REST route); find it in the app's JS bundle, check robots.txt, keep only the member websites |
 | 3 | **Web search** by name + suburb for places with no website | [finding-target-websites-by-web-search.md](finding-target-websites-by-web-search.md) | ~15 % of searches give a site | Token-expensive, 200 searches per turn. Last resort for gaps |
 | 4 | Google Places API | none yet | Best coverage | Needs an API key from the owner |
 
@@ -86,10 +88,11 @@ Work in a scratch folder (`/tmp/cand`), never in `websites/` until the last step
    head -n 1 /tmp/cand/a.csv > /tmp/cand/all.csv; tail -n +2 -q /tmp/cand/a.csv /tmp/cand/b.csv >> /tmp/cand/all.csv
    ```
 5. **Make the list**. Dry run first; it drops invalid URLs, ordering/social/directory/`.edu` sites, duplicates and
-   everything already in the category folder, and picks the file name (`tyre-shops-2.au.csv`, ...):
+   everything already in the category folder, and picks the file: the list's newest file while it is not scraped yet,
+   else the next number (`tyre-shops-2.au.csv`, ...):
    ```bash
    npx tsx scripts/new-list.ts tyre-shops-au tyre-shops au /tmp/cand/all.csv --dry-run --only-country
-   npx tsx scripts/new-list.ts tyre-shops-au tyre-shops au /tmp/cand/all.csv --only-country   # --append for later batches
+   npx tsx scripts/new-list.ts tyre-shops-au tyre-shops au /tmp/cand/all.csv --only-country   # later batches join the same unscraped file
    ```
    The report lists **shared domains**: every registrable domain with 5+ candidate rows, with how many distinct names it
    carries. Many names on one domain is a platform (booking, rental, directory, link shortener) nobody listed yet: drop it
@@ -115,7 +118,12 @@ Work in a scratch folder (`/tmp/cand`), never in `websites/` until the last step
    at the category column for off-topic types before `new-list.ts` (`cut -d, -f3 file | sort | uniq -c | sort -rn`).
    **Named targets the sources miss** (the owner names a company as an example, and it is not in any pull): check that the
    site answers (`curl -sIL -o /dev/null -w '%{http_code}' <url>`), write a two-line `name,website` CSV and add it with
-   `new-list.ts … --append` (usually to the chains list). Only sites the owner named or that are found this way, never guesses.
+   `new-list.ts …` (usually to the chains list). Only sites the owner named or that are found this way, never guesses.
+   **Rows that came in by a name word** are where noise is: `split-candidates.py --sample=N` prints them per list
+   ("name only: …"). A site removed by hand goes into the category's `.exclude` file (`new-list.ts --exclude=a.com,b.com/page`),
+   so no later batch brings it back. **A mixed existing list** (plain `name,website`) is re-sorted into typed lists with
+   `split-candidates.py <out> <list.csv> --categories-from=<pulls>... --list=…`: it takes each site's category from the
+   Overture/Foursquare/OSM pulls by host + path, else by domain.
 8. **Report** per country: new sites, duplicates dropped, total in the category against the owner's target, sources
    used, shortfall. Never pad with unrelated businesses or invent sites. If short, say which source is left
    (web search, Google Places key). Don't scrape emails until the owner asks.
@@ -123,7 +131,7 @@ Work in a scratch folder (`/tmp/cand`), never in `websites/` until the last step
 ## Conventions (short)
 
 - Folder `websites/<topic>-<cc>/` (`tyre-shops-au`), file `<list>.<cc>.csv` (`<cc>` is any country code), header `name,website`.
-- Existing files are never edited. New sites collect in one unscraped numbered file (`-2`) with `--append`; `-3` starts after `-2` is scraped.
+- A scraped file is never edited. New sites join the list's newest file while it is unscraped (the base list too); `-2` starts only after the base is scraped, `-3` after `-2`.
 - Duplicates are judged by host + path across the whole category folder, so the same business is never scraped twice.
 
 ## Pitfalls
@@ -132,8 +140,9 @@ Work in a scratch folder (`/tmp/cand`), never in `websites/` until the last step
 - Overture has places with no website; they cannot be scraped. Counting only places with a website is the real yield.
 - Overpass often answers `406`/`429`/timeouts, and in the 2026-11-24 batches it stayed at capacity for the whole run; the
   fetcher resumes from `<out>.tiles.jsonl`, so re-run it once later. If it is still refused, use the same `--match`
-  selectors on a Geofabrik extract with `scripts/pbf-places.py` (source 2b): download the country `.pbf` once
-  (`australia-latest.osm.pbf`, `new-zealand-latest.osm.pbf`) and every query is local.
+  selectors on a Geofabrik extract with `scripts/pbf-places.py` (source 2b; it also writes a `category` column from the main type tag): download the country `.pbf` once
+  (`australia-latest.osm.pbf`, `new-zealand-latest.osm.pbf`) and every query is local: `pbf-places.py NZ <out.csv> --match=…`.
+  OSM bus stops and wharves carry attraction names ("Stop 27 Cleland Wildlife Park", `translink.com.au/stop/…`): drop transport hosts.
 - `python3 -I` hides a `pip --user` install: run the Python scripts with plain `python3`.
 - A category word can match the wrong sector (`tire` in `retirement`, `cabin` in `cabinet_sales_service`), so look at
   `--list-categories` before pulling and at the splitter's unmatched categories after. Taxonomies also name one thing
@@ -146,11 +155,21 @@ Work in a scratch folder (`/tmp/cand`), never in `websites/` until the last step
 - A national network's store-locator pages (Australia Post `auspost.com.au/locate/...`, 2,600 rows) come in as one chain;
   drop them with `new-list.ts --block=` when the owner doesn't want them.
 - Platforms (`src/data/blocked-domains.txt`) are dropped by `new-list.ts` and `validate-lists.ts`; a new one shows up in
-  the shared-domains report long before anyone lists it. Government (`.gov.au`, `.govt.nz`) and school domains are
-  dropped in code. `split-chains.py` never moves a blocked or hosting (`src/data/hosting-domains.txt`) domain into a
+  the shared-domains report long before anyone lists it. Government and education sites of any country (`.gov.au`,
+  `.govt.nz`, `gov.uk`, `gc.ca`, `.gov`, `gouv.fr`, `ac.uk`, `edu.*` …, by public suffix) are dropped in code; pass
+  `--keep-gov` (new-list.ts, validate-lists.ts) for a sector that needs them (political lists, schools). `split-chains.py` never moves a blocked or hosting (`src/data/hosting-domains.txt`) domain into a
   chains list, and prints rows/names per chain domain: many names on few rows is a directory to block.
 - Domain country: `--only-country` keeps every generic ending and the target country's, and drops other 2-letter country endings. A few 2-letter endings are used as plain generic domains by local businesses (`.co .io .me .tv .ai .cc .ly .gd .to .fm .app`) and are kept; change `GENERIC_CC_TLDS` in `scripts/new-list.ts` to alter that. Australian chains' `.com.au` pages for NZ stores are dropped from NZ lists.
 - Free-hosting pages (`wixsite.com`, `business.site`, `.my.canva.site`) are weak sites; keep them only if the owner wants everything.
+- A `--drop` word can hide inside a wanted category: `pet` (for pet shops) also drops `petting_zoo`; use `pet(?!ting)`.
+  Likewise a bare name word (`sanctuary`, `zoo`, `aquarium`) catches day spas, childcare, advertising agencies and fish
+  shops: tie it to the sector (`wildlife|nature|eco … sanctuary`) and read the name-only sample.
+- Data sources keep dead or repurposed domains (a duty-free shop's domain now hosting a quiz site): a `<title>` check
+  (`curl -sL <url> | grep -o '<title>[^<]*'`) on the few named or high-value rows catches them.
+- Any country: `src/data/countries.json` (built by `scripts/build-countries.ts`) gives every ISO code its box, Wikidata
+  item and Geofabrik extract, so `overture-places.py`, `fetch-osm-places.ts`, `pbf-places.py` and `wikidata-places.ts`
+  need no `--bbox` / `--country`. Boxes of countries crossing the 180° line (Fiji, Kiribati, Tuvalu) span all longitudes;
+  pass `--bbox` for them.
 
 ## Batch log
 
@@ -161,6 +180,7 @@ Work in a scratch folder (`/tmp/cand`), never in `websites/` until the last step
 | 2026-11-24 | telecom, insurance, hotels & accommodation | AU, NZ | new folders `telecom-<cc>`, `insurance-<cc>`, `hotels-<cc>` (about 41,300 sites, sub-type lists + `*-chains`) | Foursquare (release 2026-10-15, local cache) + Overture (release 2026-11-18.0), one broad pull per country for all three sectors, split by category + name; booking platforms were the main noise (now in `blocked-domains.txt`) |
 | 2026-11-24 | freight & logistics (forwarders, couriers, customs brokers, 3PL/road freight, removalists) | AU, NZ | new folders `freight-<cc>` (about 5,260 sites, five lists + `freight-chains`) | Foursquare (release 2026-10-15, local cache) + Overture (release 2026-11-18.0); Overpass was at capacity and gave nothing. Broad name words (`express`, `customs`, `removal`) were the main noise, now handled by `split-candidates.py --name-if-category=generic` |
 | 2026-11-24 | waste & rubbish collection (bin collection, skip bins, rubbish removal, recycling, liquid/hazardous, scrap metal) | AU, NZ | new folders `waste-<cc>` (about 3,000 sites, six lists + `waste-chains`; Cleanaway store pages are the main chain) | Foursquare (release 2026-10-15) + Overture (release 2026-11-18.0), one pull per country split by `split-candidates.py` with a custom `--name-if-category` regex (the Overture `b2b_cleaning_and_waste_management` category mixes cleaners and waste firms); Overpass was at capacity (no result); Bingo Industries was missing from both sources and added by hand |
+| 2026-11-25 | theme parks, zoos, wildlife/reptile parks, family entertainment, duty free (+ the Dreamworld/Movie World/Wet'n'Wild related sites re-sorted from `entertainments-au`) | AU, NZ | new folders `theme-park-<cc>` (AU 1,659, NZ 257; 12 / 7 lists) and `duty-free-<cc>` (19 / 3) | Overture (2026-11-18.0), Foursquare, OSM via Geofabrik extracts (Overpass down), Wikidata (new script), ZAA member map, Aelia airport sitemaps |
 
 ## Later: Foursquare emails (not implemented)
 

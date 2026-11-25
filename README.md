@@ -93,9 +93,9 @@ websites/car-dealers-au/ford.au.csv   ──►   results/emails/car-dealers-au/
                                             results/db/scraper.db   (pages, site results and the summary of the run, for all categories)
 ```
 
-- Current categories: `auto-repair-au`, `auto-repair-nz`, `car-dealers-au`, `car-dealers-nz`, `churches-au`, `entertainments-au`, `gifts-au`, `healthcare-nz`, `martial-arts-au`, `pizza-au`, `pizza-nz`, `political-au`, `political-nz`. A category is named for its topic and country (e.g. `healthcare-nz`); a new category is just a new folder: create `websites/<category>/` and put the CSVs in it. Only one level of folders counts.
+- Current categories: `auto-repair-au`, `auto-repair-nz`, `car-dealers-au`, `car-dealers-nz`, `churches-au`, `duty-free-au`, `duty-free-nz`, `gifts-au`, `healthcare-nz`, `martial-arts-au`, `pizza-au`, `pizza-nz`, `political-au`, `political-nz`, `theme-park-au`, `theme-park-nz`. A category is named for its topic and country (e.g. `healthcare-nz`); a new category is just a new folder: create `websites/<category>/` and put the CSVs in it. Only one level of folders counts.
 - A CSV placed directly in `websites/` (or given from outside it) has no category and gets its own folder named after the file: `websites/clinics.csv` writes to `results/emails/clinics/clinics.csv`. `db`, `emails` and `unique` can't be category names.
-- Lists are never edited when more sites are found for the same category and name: the new sites go into `<list>-2.<cc>.csv`, then `-3` only once `-2` has been scraped; until then further batches are appended to the same unscraped file (for example `dentists.au.csv` → `dentists-2.au.csv`), holding only sites not already in the category. `scripts/new-list.ts` does this; see "Building website lists" in AGENTS.md.
+- More sites found for a list go into its newest file while that file has not been scraped (the unnumbered `<list>.<cc>.csv` counts as the first); a scraped file is never edited, so the next sites start `<list>-2.<cc>.csv`, then `-3` once `-2` is scraped (for example `dentists.au.csv` scraped → `dentists-2.au.csv`). Only sites not already in the category are added. `scripts/new-list.ts` does this; see "Building website lists" in AGENTS.md.
 - Two lists with the same file name in different categories are fine. Two inputs that would write the same output file are an error.
 
 ## Input format
@@ -459,7 +459,7 @@ The first command only shows what it would mark. `--write` appends the marked ro
 
 ## Running the Australian lists
 
-The categories ending in `-au` hold Australian lists (`car-dealers-au`, `political-au`, `auto-repair-au`, `churches-au`, `gifts-au`, `martial-arts-au`, `entertainments-au`, `pizza-au`). The biggest is `websites/car-dealers-au/`, which lists car dealers by brand. Each file holds a brand's official AU site, its dealers (own domains, or dealer pages on group sites) and related brand businesses:
+The categories ending in `-au` hold Australian lists (`car-dealers-au`, `political-au`, `auto-repair-au`, `churches-au`, `gifts-au`, `martial-arts-au`, `theme-park-au`, `duty-free-au`, `pizza-au`). The biggest is `websites/car-dealers-au/`, which lists car dealers by brand. Each file holds a brand's official AU site, its dealers (own domains, or dealer pages on group sites) and related brand businesses:
 
 | File | Contents |
 |---|---|
@@ -602,6 +602,7 @@ SQLite runs in WAL mode, so reports and Prisma Studio (`npm run db:studio`) can 
 - **A fresh re-scrape keeps the old results.** When a file with an existing output is scraped again (`--force`), it starts a new *generation* of the list's rows; the earlier generation stays in the database, ignored.
 - **Outputs always use the current rules.** The CSV and summary re-apply the current email checks and name rules to every stored row, so after an update `--summary-only` cleans old outputs without re-scraping. Stored rows are not rewritten by that; a `--retry-*` run stores new rows (a site it will crawl again from scratch has its row dropped first, so an interrupted retry still redoes it), and rows it continues or re-crawls are kept until the retry's row replaces them, so an interrupted retry loses nothing.
 - **Schema changes** are Prisma migrations in `prisma/migrations/`; a run applies pending ones itself when it opens the database.
+- **Moving results to re-sorted lists.** `npm run db:move-results -- --from=<old category> --to=<new category>` shows how many stored site results would move to the lists that now hold those sites; `--write` backs up the database and moves them, so the next scrape skips those sites. Details in [docs/db-schema.md](docs/db-schema.md).
 - **Clearing the page cache.** `npm run db:clear-pages -- --older-than[=DAYS]` (default 30) or `-- --all` shows how many stored pages match; add `--write` to delete them (then a VACUUM gives the space back; it needs free disk about the size of the file, `--no-vacuum` skips it). Only the `pages` table is touched: lists, site results, emails and run history stay, so `--summary-only`, resume and the retries still work. A deleted page is fetched in full again by the next scrape. Refused while a scrape is running.
 - **Coming from the JSON-lines files** (`results/db/pages.jsonl`, `sites.jsonl`, `run-history.jsonl`, used until 2026-11)? Run `npm run db:import` once (no scrape running; it only reads those files and can be run again or interrupted) and then `npm run db:verify`, which compares every site result, every page and the list history with the old files. Remove the old files yourself once the verification is happy.
 
@@ -745,7 +746,7 @@ src/
   data/         word lists (given-names, surnames, places, name-words, role-words, place-words, free-mail-domains) + SOURCES.md
 test/           node:test suites and a local test server (npm test)
 scripts/        recheck-cache.ts, given-names-report.ts, build-word-lists.ts, mark-budget-from-logs.ts, db-migrate.ts, db-verify.ts
-websites/       Input CSVs, in category folders: websites/<category>/*.csv (git-ignored)
+websites/       Input CSVs, in category folders: websites/<category>/*.csv (tracked in git; .exclude per category)
 results/        db/ (the database) and emails/<category>/ (the output CSVs, plus filtered/ and unique/) (git-ignored)
 logs/           Diagnostic JSON logs: scraper-<date>.log, error-<date>.log (git-ignored)
 ```

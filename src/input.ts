@@ -26,7 +26,9 @@ export function siteKey(u: string): string {
 function parseCsv(file: string): string[][] {
   const bytes = fs.readFileSync(file);
   const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
-  const text = new TextDecoder(encoding).decode(bytes).replace(/^\uFEFF/, '');
+  // Line endings are made uniform first: csv-parse takes the record delimiter from the first line, so a file that is
+  // CRLF at the top and LF further down (rows appended by another tool) would read the LF rows as one broken record.
+  const text = new TextDecoder(encoding).decode(bytes).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   // Excel's "Unicode text" is tab-separated; a CSV re-saved as UTF-16 keeps its commas.
   const firstLine = text.slice(0, text.indexOf('\n') >>> 0);
   const delimiter = encoding !== 'utf-8' && firstLine.includes('\t') && !firstLine.includes(',') ? '\t' : ',';

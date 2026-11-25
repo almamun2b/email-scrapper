@@ -1,9 +1,10 @@
 /**
  * Candidate businesses of any sector, with a website, from OpenStreetMap (Overpass API), for scripts/new-list.ts.
  *
- *   npx tsx scripts/fetch-osm-places.ts <au|nz|any> <out.csv> --match=<selector> [--match=<selector> ...] [--bbox=south,west,north,east]
+ *   npx tsx scripts/fetch-osm-places.ts <cc> <out.csv> --match=<selector> [--match=<selector> ...] [--bbox=south,west,north,east]
  *
- * `au` and `nz` have built-in boxes; for any other country pass the code (only a label) and --bbox, e.g. Canada: --bbox=41.6,-141,83.2,-52.
+ * The country's box comes from src/data/countries.json by its two-letter code (any country); --bbox overrides it
+ * (note the order here: south,west,north,east).
  *
  * Each --match is one way to qualify: `key~regex` (case-insensitive regex on a tag) or `key=value`, with several
  * conditions joined by `&&`. A place qualifies when any --match fits and it has a website tag.
@@ -21,14 +22,11 @@
  */
 import fs from 'node:fs';
 import { stringify } from 'csv-stringify/sync';
+import { country, unknownCountry } from '../src/countries.js';
 
 const MIRRORS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 /** [south, west, north, east] */
 type Box = [number, number, number, number];
-const COUNTRIES: Record<string, Box[]> = {
-  au: [[-44, 112, -9, 154.5]],
-  nz: [[-47.5, 166, -34, 178.8]],
-};
 const START_SPAN = 6; // degrees
 const MIN_SPAN = 0.25;
 const TRIES = 3;
@@ -97,9 +95,11 @@ if (bboxArg && (bboxArg.length !== 4 || bboxArg.some(Number.isNaN))) {
   console.error('--bbox needs south,west,north,east in degrees');
   process.exit(2);
 }
-const boxes: Box[] | undefined = bboxArg ? [bboxArg as Box] : COUNTRIES[cc ?? ''];
+const known = cc ? country(cc)?.bbox : null;
+const boxes: Box[] | undefined = bboxArg ? [bboxArg as Box] : known ? [[known[1], known[0], known[3], known[2]]] : undefined;
+if (cc && out && matches.length && !boxes) { console.error(unknownCountry(cc, 'box')); process.exit(2); }
 if (!boxes || !out || !matches.length) {
-  console.error("usage: fetch-osm-places.ts <au|nz|code> <out.csv> --match='key~regex' [--match='k=v&&k2~regex' ...] [--bbox=south,west,north,east]");
+  console.error("usage: fetch-osm-places.ts <cc> <out.csv> --match='key~regex' [--match='k=v&&k2~regex' ...] [--bbox=south,west,north,east]");
   process.exit(2);
 }
 matches.forEach(cond); // fail on a bad selector before any request

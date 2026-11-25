@@ -91,5 +91,37 @@ class SplitCandidates(unittest.TestCase):
         self.assertIn('    Acme Couriers | https://acme.example.com | courier_and_delivery_service', out)
 
 
+    def test_name_only_matches_are_counted_and_sampled(self):
+        lists, out = split('--list=couriers:courier:express|courier', '--sample=5')
+        self.assertIn('couriers: 5 (4 only by a name word)', out)
+        self.assertIn('    name only: Express Dance Studio | https://dance.example.com | dance_studio', out)
+        self.assertIn('    name only: Speedy Express | https://speedy.example.com | (no category)', out)
+        self.assertNotIn('name only: Acme Couriers', out, 'a category match is not name-only')
+
+    def test_categories_from_fills_empty_categories_by_site_then_domain(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            plain = d / 'plain.csv'
+            with open(plain, 'w', newline='') as f:
+                w = csv.writer(f); w.writerow(['name', 'website'])
+                w.writerows([('Zoo', 'http://zoo.com.au'), ('Hotel Page', 'https://www.hotel.com.au/rooms/'), ('Hotel Other', 'https://hotel.com.au/spa'),
+                             ('Mystery', 'https://mystery.com.au'), ('Pull says cafe', 'https://www.cafe.co.nz/')])
+            pull = d / 'pull.csv'
+            with open(pull, 'w', newline='') as f:
+                w = csv.writer(f); w.writerow(['name', 'website', 'category'])
+                w.writerows([('Zoo', 'https://www.zoo.com.au/', 'zoo'), ('Hotel', 'https://hotel.com.au/rooms', 'resort'), ('Hotel', 'https://hotel.com.au/', 'hotel'),
+                             ('Cafe', 'https://cafe.co.nz', 'cafe'), ('Blank', 'https://mystery.com.au', '')])
+            out = d / 'split'
+            p = subprocess.run([sys.executable, '-I', str(SCRIPT), str(out), str(plain), f'--categories-from={pull}',
+                                '--list=zoos:^zoo$', '--list=stays:hotel|resort', '--list=food:cafe'], capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            got = {f.stem: [(r['name'], r['category']) for r in csv.DictReader(open(f, newline=''))] for f in out.glob('*.csv')}
+            self.assertEqual(got['zoos'], [('Zoo', 'zoo')])
+            self.assertEqual(got['stays'], [('Hotel Page', 'resort'), ('Hotel Other', 'resort')], 'by site first, then the domain (first category seen)')
+            self.assertEqual(got['food'], [('Pull says cafe', 'cafe')])
+            self.assertEqual(got['unmatched'], [('Mystery', '')], 'a blank category in a pull fills nothing')
+            self.assertIn('--categories-from: filled 3 categories by site, 1 by domain', p.stdout)
+
+
 if __name__ == '__main__':
     unittest.main()

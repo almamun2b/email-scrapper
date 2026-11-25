@@ -6,8 +6,8 @@ python3, not -I, which hides a --user install).
                                      [--include-no-website] [--bbox=west,south,east,north] [--release=...] [--remote]
   python3 scripts/overture-places.py <CC> --list-categories=<regex> [--bbox=...] [--release=...] [--remote]
 
-Without a local copy every call scans the remote parquet on S3: about 10-15 min per country when a bbox is known (AU and NZ
-built in, others via --bbox). `extract` copies the countries once per release into the local, git-ignored cache
+Without a local copy every call scans the remote parquet on S3: about 10-15 min per country when a bbox is known (from
+src/data/countries.json for any country code; --bbox overrides it). `extract` copies the countries once per release into the local, git-ignored cache
 data/overture/release=<release>/<CC>.parquet (one remote scan for several countries); after that --list-categories and
 queries for those countries read the cache and take seconds, with no network. `--release=latest` then means the newest
 release in the cache; `--remote` forces the S3 scan (and the newest remote release).
@@ -28,12 +28,24 @@ Examples:
   python3 scripts/overture-places.py AU /tmp/cand/tyres.au.csv --category='tire'
   python3 scripts/overture-places.py CA /tmp/cand/dentists.ca.csv --category='dentist' --bbox=-141,41.6,-52,83.2
 """
-import re, shutil, sys, urllib.request
+import json, re, shutil, sys, urllib.request
 from pathlib import Path
 
 import duckdb
 
-BBOX = {'AU': (112, -44, 154.5, -9), 'NZ': (166, -47.5, 179, -34)}  # west, south, east, north
+COUNTRIES_FILE = Path(__file__).resolve().parents[1] / 'src' / 'data' / 'countries.json'
+
+
+def load_boxes(file=COUNTRIES_FILE):
+    """Country code -> (west, south, east, north) from src/data/countries.json (scripts/build-countries.ts)."""
+    try:
+        table = json.loads(Path(file).read_text())
+    except (OSError, ValueError):
+        return {}
+    return {cc: tuple(c['bbox']) for cc, c in table.items() if c.get('bbox')}
+
+
+BBOX = load_boxes()
 CACHE = Path(__file__).resolve().parents[1] / 'data' / 'overture'
 CAT_EXPR = "array_to_string(list_append(taxonomy.hierarchy, taxonomy.primary), '|')"
 esc = lambda s: s.replace("'", "''")

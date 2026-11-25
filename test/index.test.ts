@@ -128,6 +128,12 @@ test('readSites: exact header', () => {
   assert.deepEqual(r.sites, ['https://a.co.nz/', 'https://b.co.nz/']);
 });
 
+test('readSites: mixed CRLF and LF line endings keep every row', () => {
+  const r = readSites(csv('name,website\r\nA,a.co.nz\r\nB,b.co.nz\nC,c.co.nz\nD,d.co.nz\n'));
+  assert.deepEqual(r.sites, ['https://a.co.nz/', 'https://b.co.nz/', 'https://c.co.nz/', 'https://d.co.nz/']);
+  assert.equal(r.invalid, 0);
+});
+
 test("readSites: the input's name column is read per site", () => {
   const r = readSites(csv('website,name\na.co.nz,  Acme   Dental \nb.co.nz,\n'));
   assert.deepEqual([...r.names], [['https://a.co.nz/', 'Acme Dental']]);

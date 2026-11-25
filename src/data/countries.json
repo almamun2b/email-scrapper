@@ -1,0 +1,2522 @@
+{
+ "AC": {
+  "name": "Ascension",
+  "bbox": null,
+  "wikidata": "Q31890709",
+  "geofabrik": null
+ },
+ "AD": {
+  "name": "Andorra",
+  "bbox": [
+   1.41,
+   42.42,
+   1.79,
+   42.66
+  ],
+  "wikidata": "Q228",
+  "geofabrik": "https://download.geofabrik.de/europe/andorra/andorra-latest.osm.pbf"
+ },
+ "AE": {
+  "name": "United Arab Emirates",
+  "bbox": [
+   34.43,
+   15.24,
+   60.95,
+   32.2
+  ],
+  "wikidata": "Q878",
+  "geofabrik": "https://download.geofabrik.de/asia/gcc-states/gcc-states-latest.osm.pbf"
+ },
+ "AF": {
+  "name": "Afghanistan",
+  "bbox": [
+   60.48,
+   29.36,
+   74.91,
+   38.51
+  ],
+  "wikidata": "Q889",
+  "geofabrik": "https://download.geofabrik.de/asia/afghanistan/afghanistan-latest.osm.pbf"
+ },
+ "AG": {
+  "name": "Antigua and Barbuda",
+  "bbox": null,
+  "wikidata": "Q781",
+  "geofabrik": null
+ },
+ "AI": {
+  "name": "Anguilla",
+  "bbox": null,
+  "wikidata": "Q25228",
+  "geofabrik": null
+ },
+ "AL": {
+  "name": "Albania",
+  "bbox": [
+   18.89,
+   39.62,
+   21.07,
+   42.67
+  ],
+  "wikidata": "Q222",
+  "geofabrik": "https://download.geofabrik.de/europe/albania/albania-latest.osm.pbf"
+ },
+ "AM": {
+  "name": "Armenia",
+  "bbox": [
+   43.43,
+   38.83,
+   46.65,
+   41.32
+  ],
+  "wikidata": "Q399",
+  "geofabrik": "https://download.geofabrik.de/asia/armenia/armenia-latest.osm.pbf"
+ },
+ "AO": {
+  "name": "Angola",
+  "bbox": [
+   10.53,
+   -18.07,
+   24.11,
+   -4.32
+  ],
+  "wikidata": "Q916",
+  "geofabrik": "https://download.geofabrik.de/africa/angola/angola-latest.osm.pbf"
+ },
+ "AQ": {
+  "name": "Antarctica",
+  "bbox": [
+   -180,
+   -90,
+   180,
+   -60
+  ],
+  "wikidata": "Q51",
+  "geofabrik": "https://download.geofabrik.de/antarctica/antarctica-latest.osm.pbf"
+ },
+ "AR": {
+  "name": "Argentina",
+  "bbox": [
+   -73.62,
+   -55.69,
+   -53.63,
+   -21.72
+  ],
+  "wikidata": "Q414",
+  "geofabrik": "https://download.geofabrik.de/south-america/argentina/argentina-latest.osm.pbf"
+ },
+ "AS": {
+  "name": "American Samoa",
+  "bbox": null,
+  "wikidata": "Q16641",
+  "geofabrik": null
+ },
+ "AT": {
+  "name": "Austria",
+  "bbox": [
+   9.52,
+   46.36,
+   17.17,
+   49.03
+  ],
+  "wikidata": "Q40",
+  "geofabrik": "https://download.geofabrik.de/europe/austria/austria-latest.osm.pbf"
+ },
+ "AU": {
+  "name": "Australia",
+  "bbox": [
+   112,
+   -44,
+   154.5,
+   -9
+  ],
+  "wikidata": "Q408",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/australia/australia-latest.osm.pbf"
+ },
+ "AW": {
+  "name": "Aruba",
+  "bbox": null,
+  "wikidata": "Q21203",
+  "geofabrik": null
+ },
+ "AX": {
+  "name": "Åland",
+  "bbox": null,
+  "wikidata": "Q5689",
+  "geofabrik": null
+ },
+ "AZ": {
+  "name": "Azerbaijan",
+  "bbox": [
+   44.75,
+   38.38,
+   51.36,
+   42.19
+  ],
+  "wikidata": "Q227",
+  "geofabrik": "https://download.geofabrik.de/asia/azerbaijan/azerbaijan-latest.osm.pbf"
+ },
+ "BA": {
+  "name": "Bosnia and Herzegovina",
+  "bbox": [
+   15.71,
+   42.55,
+   19.63,
+   45.28
+  ],
+  "wikidata": "Q225",
+  "geofabrik": "https://download.geofabrik.de/europe/bosnia-herzegovina/bosnia-herzegovina-latest.osm.pbf"
+ },
+ "BB": {
+  "name": "Barbados",
+  "bbox": null,
+  "wikidata": "Q244",
+  "geofabrik": null
+ },
+ "BD": {
+  "name": "Bangladesh",
+  "bbox": [
+   87.99,
+   18.58,
+   92.7,
+   26.65
+  ],
+  "wikidata": "Q902",
+  "geofabrik": "https://download.geofabrik.de/asia/bangladesh/bangladesh-latest.osm.pbf"
+ },
+ "BE": {
+  "name": "Belgium",
+  "bbox": [
+   2.34,
+   49.49,
+   6.42,
+   51.6
+  ],
+  "wikidata": "Q31",
+  "geofabrik": "https://download.geofabrik.de/europe/belgium/belgium-latest.osm.pbf"
+ },
+ "BF": {
+  "name": "Burkina Faso",
+  "bbox": [
+   -5.53,
+   9.38,
+   2.42,
+   15.1
+  ],
+  "wikidata": "Q965",
+  "geofabrik": "https://download.geofabrik.de/africa/burkina-faso/burkina-faso-latest.osm.pbf"
+ },
+ "BG": {
+  "name": "Bulgaria",
+  "bbox": [
+   22.34,
+   41.22,
+   29.19,
+   44.22
+  ],
+  "wikidata": "Q219",
+  "geofabrik": "https://download.geofabrik.de/europe/bulgaria/bulgaria-latest.osm.pbf"
+ },
+ "BH": {
+  "name": "Bahrain",
+  "bbox": [
+   34.43,
+   15.24,
+   60.95,
+   32.2
+  ],
+  "wikidata": "Q398",
+  "geofabrik": "https://download.geofabrik.de/asia/gcc-states/gcc-states-latest.osm.pbf"
+ },
+ "BI": {
+  "name": "Burundi",
+  "bbox": [
+   29,
+   -4.49,
+   30.86,
+   -2.3
+  ],
+  "wikidata": "Q967",
+  "geofabrik": "https://download.geofabrik.de/africa/burundi/burundi-latest.osm.pbf"
+ },
+ "BJ": {
+  "name": "Benin",
+  "bbox": [
+   0.76,
+   5.98,
+   3.87,
+   12.44
+  ],
+  "wikidata": "Q962",
+  "geofabrik": "https://download.geofabrik.de/africa/benin/benin-latest.osm.pbf"
+ },
+ "BL": {
+  "name": "Saint Barthélemy",
+  "bbox": null,
+  "wikidata": "Q25362",
+  "geofabrik": null
+ },
+ "BM": {
+  "name": "Bermuda",
+  "bbox": null,
+  "wikidata": "Q23635",
+  "geofabrik": null
+ },
+ "BN": {
+  "name": "Brunei",
+  "bbox": [
+   99.25,
+   0.83,
+   119.67,
+   7.74
+  ],
+  "wikidata": "Q921",
+  "geofabrik": "https://download.geofabrik.de/asia/malaysia-singapore-brunei/malaysia-singapore-brunei-latest.osm.pbf"
+ },
+ "BO": {
+  "name": "Bolivia",
+  "bbox": [
+   -69.66,
+   -22.93,
+   -57.43,
+   -9.63
+  ],
+  "wikidata": "Q750",
+  "geofabrik": "https://download.geofabrik.de/south-america/bolivia/bolivia-latest.osm.pbf"
+ },
+ "BQ": {
+  "name": "Caribbean Netherlands",
+  "bbox": null,
+  "wikidata": "Q27561",
+  "geofabrik": null
+ },
+ "BR": {
+  "name": "Brazil",
+  "bbox": [
+   -74.03,
+   -35.47,
+   -27.67,
+   5.53
+  ],
+  "wikidata": "Q155",
+  "geofabrik": "https://download.geofabrik.de/south-america/brazil/brazil-latest.osm.pbf"
+ },
+ "BS": {
+  "name": "The Bahamas",
+  "bbox": [
+   -81.52,
+   20.27,
+   -71.86,
+   27.98
+  ],
+  "wikidata": "Q778",
+  "geofabrik": "https://download.geofabrik.de/central-america/bahamas/bahamas-latest.osm.pbf"
+ },
+ "BT": {
+  "name": "Bhutan",
+  "bbox": [
+   88.73,
+   26.69,
+   92.14,
+   28.26
+  ],
+  "wikidata": "Q917",
+  "geofabrik": "https://download.geofabrik.de/asia/bhutan/bhutan-latest.osm.pbf"
+ },
+ "BV": {
+  "name": "Bouvet Island",
+  "bbox": null,
+  "wikidata": "Q23408",
+  "geofabrik": null
+ },
+ "BW": {
+  "name": "Botswana",
+  "bbox": [
+   19.98,
+   -26.92,
+   29.39,
+   -17.77
+  ],
+  "wikidata": "Q963",
+  "geofabrik": "https://download.geofabrik.de/africa/botswana/botswana-latest.osm.pbf"
+ },
+ "BY": {
+  "name": "Belarus",
+  "bbox": [
+   23.17,
+   51.23,
+   32.77,
+   56.18
+  ],
+  "wikidata": "Q184",
+  "geofabrik": "https://download.geofabrik.de/europe/belarus/belarus-latest.osm.pbf"
+ },
+ "BZ": {
+  "name": "Belize",
+  "bbox": [
+   -89.23,
+   15.88,
+   -86.85,
+   18.5
+  ],
+  "wikidata": "Q242",
+  "geofabrik": "https://download.geofabrik.de/central-america/belize/belize-latest.osm.pbf"
+ },
+ "CA": {
+  "name": "Canada",
+  "bbox": [
+   -141.78,
+   41.66,
+   -44.17,
+   85.05
+  ],
+  "wikidata": "Q16",
+  "geofabrik": "https://download.geofabrik.de/north-america/canada/canada-latest.osm.pbf"
+ },
+ "CC": {
+  "name": "Cocos (Keeling) Islands",
+  "bbox": null,
+  "wikidata": "Q36004",
+  "geofabrik": null
+ },
+ "CD": {
+  "name": "Democratic Republic of the Congo",
+  "bbox": [
+   11.88,
+   -13.51,
+   31.34,
+   5.41
+  ],
+  "wikidata": "Q974",
+  "geofabrik": "https://download.geofabrik.de/africa/congo-democratic-republic/congo-democratic-republic-latest.osm.pbf"
+ },
+ "CF": {
+  "name": "Central African Republic",
+  "bbox": [
+   14.4,
+   2.2,
+   27.48,
+   11.04
+  ],
+  "wikidata": "Q929",
+  "geofabrik": "https://download.geofabrik.de/africa/central-african-republic/central-african-republic-latest.osm.pbf"
+ },
+ "CG": {
+  "name": "Republic of the Congo",
+  "bbox": [
+   10.94,
+   -5.2,
+   18.67,
+   3.75
+  ],
+  "wikidata": "Q971",
+  "geofabrik": "https://download.geofabrik.de/africa/congo-brazzaville/congo-brazzaville-latest.osm.pbf"
+ },
+ "CH": {
+  "name": "Switzerland",
+  "bbox": [
+   5.95,
+   45.81,
+   10.5,
+   47.82
+  ],
+  "wikidata": "Q39",
+  "geofabrik": "https://download.geofabrik.de/europe/switzerland/switzerland-latest.osm.pbf"
+ },
+ "CI": {
+  "name": "Ivory Coast",
+  "bbox": [
+   -8.64,
+   4.14,
+   -2.47,
+   10.76
+  ],
+  "wikidata": "Q1008",
+  "geofabrik": "https://download.geofabrik.de/africa/ivory-coast/ivory-coast-latest.osm.pbf"
+ },
+ "CK": {
+  "name": "Cook Islands",
+  "bbox": [
+   -168.47,
+   -25.29,
+   -154.8,
+   -5.8
+  ],
+  "wikidata": "Q26988",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/cook-islands/cook-islands-latest.osm.pbf"
+ },
+ "CL": {
+  "name": "Chile",
+  "bbox": [
+   -113.23,
+   -58.46,
+   -65.51,
+   -17.45
+  ],
+  "wikidata": "Q298",
+  "geofabrik": "https://download.geofabrik.de/south-america/chile/chile-latest.osm.pbf"
+ },
+ "CM": {
+  "name": "Cameroon",
+  "bbox": [
+   8.33,
+   1.64,
+   16.21,
+   13.1
+  ],
+  "wikidata": "Q1009",
+  "geofabrik": "https://download.geofabrik.de/africa/cameroon/cameroon-latest.osm.pbf"
+ },
+ "CN": {
+  "name": "People's Republic of China",
+  "bbox": [
+   73.41,
+   14.27,
+   134.81,
+   53.66
+  ],
+  "wikidata": "Q148",
+  "geofabrik": "https://download.geofabrik.de/asia/china/china-latest.osm.pbf"
+ },
+ "CO": {
+  "name": "Colombia",
+  "bbox": [
+   -83.24,
+   -4.26,
+   -66.81,
+   16.42
+  ],
+  "wikidata": "Q739",
+  "geofabrik": "https://download.geofabrik.de/south-america/colombia/colombia-latest.osm.pbf"
+ },
+ "CP": {
+  "name": "Clipperton Island",
+  "bbox": null,
+  "wikidata": "Q161258",
+  "geofabrik": null
+ },
+ "CQ": {
+  "name": "Sark",
+  "bbox": null,
+  "wikidata": "Q3405693",
+  "geofabrik": null
+ },
+ "CR": {
+  "name": "Costa Rica",
+  "bbox": [
+   -87.83,
+   4.93,
+   -82.34,
+   11.23
+  ],
+  "wikidata": "Q800",
+  "geofabrik": "https://download.geofabrik.de/central-america/costa-rica/costa-rica-latest.osm.pbf"
+ },
+ "CU": {
+  "name": "Cuba",
+  "bbox": [
+   -85.43,
+   19.25,
+   -73.7,
+   23.61
+  ],
+  "wikidata": "Q241",
+  "geofabrik": "https://download.geofabrik.de/central-america/cuba/cuba-latest.osm.pbf"
+ },
+ "CV": {
+  "name": "Cape Verde",
+  "bbox": [
+   -26.33,
+   14,
+   -21.39,
+   18.01
+  ],
+  "wikidata": "Q1011",
+  "geofabrik": "https://download.geofabrik.de/africa/cape-verde/cape-verde-latest.osm.pbf"
+ },
+ "CW": {
+  "name": "Curaçao",
+  "bbox": null,
+  "wikidata": "Q25279",
+  "geofabrik": null
+ },
+ "CX": {
+  "name": "Christmas Island",
+  "bbox": null,
+  "wikidata": "Q31063",
+  "geofabrik": null
+ },
+ "CY": {
+  "name": "Cyprus",
+  "bbox": [
+   31.95,
+   34.23,
+   34.97,
+   36.01
+  ],
+  "wikidata": "Q229",
+  "geofabrik": "https://download.geofabrik.de/europe/cyprus/cyprus-latest.osm.pbf"
+ },
+ "CZ": {
+  "name": "Czech Republic",
+  "bbox": [
+   12.08,
+   48.54,
+   18.87,
+   51.07
+  ],
+  "wikidata": "Q213",
+  "geofabrik": "https://download.geofabrik.de/europe/czech-republic/czech-republic-latest.osm.pbf"
+ },
+ "DE": {
+  "name": "Germany",
+  "bbox": [
+   5.86,
+   47.26,
+   15.06,
+   55.15
+  ],
+  "wikidata": "Q183",
+  "geofabrik": "https://download.geofabrik.de/europe/germany/germany-latest.osm.pbf"
+ },
+ "DG": {
+  "name": "Diego Garcia",
+  "bbox": null,
+  "wikidata": "Q184851",
+  "geofabrik": null
+ },
+ "DJ": {
+  "name": "Djibouti",
+  "bbox": [
+   41.76,
+   10.88,
+   43.85,
+   12.83
+  ],
+  "wikidata": "Q977",
+  "geofabrik": "https://download.geofabrik.de/africa/djibouti/djibouti-latest.osm.pbf"
+ },
+ "DK": {
+  "name": "Denmark",
+  "bbox": [
+   7.7,
+   54.44,
+   15.66,
+   58.07
+  ],
+  "wikidata": "Q35",
+  "geofabrik": "https://download.geofabrik.de/europe/denmark/denmark-latest.osm.pbf"
+ },
+ "DM": {
+  "name": "Dominica",
+  "bbox": null,
+  "wikidata": "Q784",
+  "geofabrik": null
+ },
+ "DO": {
+  "name": "Dominican Republic",
+  "bbox": [
+   -74.83,
+   16.99,
+   -68.05,
+   21.46
+  ],
+  "wikidata": "Q786",
+  "geofabrik": "https://download.geofabrik.de/central-america/haiti-and-domrep/haiti-and-domrep-latest.osm.pbf"
+ },
+ "DZ": {
+  "name": "Algeria",
+  "bbox": [
+   -8.71,
+   18.92,
+   12.04,
+   37.78
+  ],
+  "wikidata": "Q262",
+  "geofabrik": "https://download.geofabrik.de/africa/algeria/algeria-latest.osm.pbf"
+ },
+ "EC": {
+  "name": "Ecuador",
+  "bbox": [
+   -93.57,
+   -5.03,
+   -75.16,
+   2.85
+  ],
+  "wikidata": "Q736",
+  "geofabrik": "https://download.geofabrik.de/south-america/ecuador/ecuador-latest.osm.pbf"
+ },
+ "EE": {
+  "name": "Estonia",
+  "bbox": [
+   20.85,
+   57.49,
+   28.22,
+   60
+  ],
+  "wikidata": "Q191",
+  "geofabrik": "https://download.geofabrik.de/europe/estonia/estonia-latest.osm.pbf"
+ },
+ "EG": {
+  "name": "Egypt",
+  "bbox": [
+   24.62,
+   21.98,
+   37.17,
+   32.53
+  ],
+  "wikidata": "Q79",
+  "geofabrik": "https://download.geofabrik.de/africa/egypt/egypt-latest.osm.pbf"
+ },
+ "EH": {
+  "name": "Western Sahara",
+  "bbox": null,
+  "wikidata": "Q6250",
+  "geofabrik": null
+ },
+ "ER": {
+  "name": "Eritrea",
+  "bbox": [
+   36.42,
+   12.34,
+   43.34,
+   18.33
+  ],
+  "wikidata": "Q986",
+  "geofabrik": "https://download.geofabrik.de/africa/eritrea/eritrea-latest.osm.pbf"
+ },
+ "ES": {
+  "name": "Spain",
+  "bbox": [
+   -9.78,
+   35.26,
+   5.1,
+   44.15
+  ],
+  "wikidata": "Q29",
+  "geofabrik": "https://download.geofabrik.de/europe/spain/spain-latest.osm.pbf"
+ },
+ "ET": {
+  "name": "Ethiopia",
+  "bbox": [
+   32.96,
+   3.38,
+   48.01,
+   14.92
+  ],
+  "wikidata": "Q115",
+  "geofabrik": "https://download.geofabrik.de/africa/ethiopia/ethiopia-latest.osm.pbf"
+ },
+ "FI": {
+  "name": "Finland",
+  "bbox": [
+   19.02,
+   59.28,
+   31.62,
+   70.1
+  ],
+  "wikidata": "Q33",
+  "geofabrik": "https://download.geofabrik.de/europe/finland/finland-latest.osm.pbf"
+ },
+ "FJ": {
+  "name": "Fiji",
+  "bbox": [
+   -180,
+   -25.09,
+   180,
+   -9.78
+  ],
+  "wikidata": "Q712",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/fiji/fiji-latest.osm.pbf"
+ },
+ "FK": {
+  "name": "Falkland Islands",
+  "bbox": null,
+  "wikidata": "Q9648",
+  "geofabrik": null
+ },
+ "FM": {
+  "name": "Federated States of Micronesia",
+  "bbox": [
+   135.31,
+   -1.15,
+   165.64,
+   13.22
+  ],
+  "wikidata": "Q702",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/micronesia/micronesia-latest.osm.pbf"
+ },
+ "FO": {
+  "name": "Faroe Islands",
+  "bbox": [
+   -8.7,
+   60.86,
+   -5.51,
+   62.91
+  ],
+  "wikidata": "Q4628",
+  "geofabrik": "https://download.geofabrik.de/europe/faroe-islands/faroe-islands-latest.osm.pbf"
+ },
+ "FR": {
+  "name": "France",
+  "bbox": [
+   -6.94,
+   41.23,
+   9.9,
+   51.43
+  ],
+  "wikidata": "Q142",
+  "geofabrik": "https://download.geofabrik.de/europe/france/france-latest.osm.pbf"
+ },
+ "GA": {
+  "name": "Gabon",
+  "bbox": [
+   7.38,
+   -6,
+   14.56,
+   2.33
+  ],
+  "wikidata": "Q1000",
+  "geofabrik": "https://download.geofabrik.de/africa/gabon/gabon-latest.osm.pbf"
+ },
+ "GB": {
+  "name": "United Kingdom",
+  "bbox": [
+   -14.86,
+   49.41,
+   2.65,
+   61.14
+  ],
+  "wikidata": "Q145",
+  "geofabrik": "https://download.geofabrik.de/europe/united-kingdom/united-kingdom-latest.osm.pbf"
+ },
+ "GD": {
+  "name": "Grenada",
+  "bbox": null,
+  "wikidata": "Q769",
+  "geofabrik": null
+ },
+ "GE": {
+  "name": "Georgia",
+  "bbox": [
+   39.88,
+   41.05,
+   46.74,
+   43.59
+  ],
+  "wikidata": "Q230",
+  "geofabrik": "https://download.geofabrik.de/europe/georgia/georgia-latest.osm.pbf"
+ },
+ "GF": {
+  "name": "French Guiana",
+  "bbox": [
+   -54.63,
+   2.09,
+   -50.86,
+   6.38
+  ],
+  "wikidata": "Q3769",
+  "geofabrik": "https://download.geofabrik.de/europe/france/guyane/guyane-latest.osm.pbf"
+ },
+ "GG": {
+  "name": "Guernsey",
+  "bbox": null,
+  "wikidata": "Q25230",
+  "geofabrik": null
+ },
+ "GH": {
+  "name": "Ghana",
+  "bbox": [
+   -3.81,
+   3.7,
+   1.4,
+   11.18
+  ],
+  "wikidata": "Q117",
+  "geofabrik": "https://download.geofabrik.de/africa/ghana/ghana-latest.osm.pbf"
+ },
+ "GI": {
+  "name": "Gibraltar",
+  "bbox": null,
+  "wikidata": "Q1410",
+  "geofabrik": null
+ },
+ "GL": {
+  "name": "Greenland",
+  "bbox": [
+   -75.39,
+   58.67,
+   -9.45,
+   84.45
+  ],
+  "wikidata": "Q223",
+  "geofabrik": "https://download.geofabrik.de/north-america/greenland/greenland-latest.osm.pbf"
+ },
+ "GM": {
+  "name": "The Gambia",
+  "bbox": [
+   -19.86,
+   12.01,
+   -11.33,
+   16.71
+  ],
+  "wikidata": "Q1005",
+  "geofabrik": "https://download.geofabrik.de/africa/senegal-and-gambia/senegal-and-gambia-latest.osm.pbf"
+ },
+ "GN": {
+  "name": "Guinea",
+  "bbox": [
+   -16.86,
+   7.18,
+   -7.62,
+   12.69
+  ],
+  "wikidata": "Q1006",
+  "geofabrik": "https://download.geofabrik.de/africa/guinea/guinea-latest.osm.pbf"
+ },
+ "GP": {
+  "name": "Guadeloupe",
+  "bbox": null,
+  "wikidata": "Q17012",
+  "geofabrik": null
+ },
+ "GQ": {
+  "name": "Equatorial Guinea",
+  "bbox": [
+   5.16,
+   -1.8,
+   11.43,
+   4.15
+  ],
+  "wikidata": "Q983",
+  "geofabrik": "https://download.geofabrik.de/africa/equatorial-guinea/equatorial-guinea-latest.osm.pbf"
+ },
+ "GR": {
+  "name": "Greece",
+  "bbox": [
+   18.97,
+   34.59,
+   29.66,
+   41.75
+  ],
+  "wikidata": "Q41",
+  "geofabrik": "https://download.geofabrik.de/europe/greece/greece-latest.osm.pbf"
+ },
+ "GS": {
+  "name": "South Georgia and the South Sandwich Islands",
+  "bbox": null,
+  "wikidata": "Q35086",
+  "geofabrik": null
+ },
+ "GT": {
+  "name": "Guatemala",
+  "bbox": [
+   -92.74,
+   12.74,
+   -87.95,
+   17.84
+  ],
+  "wikidata": "Q774",
+  "geofabrik": "https://download.geofabrik.de/central-america/guatemala/guatemala-latest.osm.pbf"
+ },
+ "GU": {
+  "name": "Guam",
+  "bbox": null,
+  "wikidata": "Q16635",
+  "geofabrik": null
+ },
+ "GW": {
+  "name": "Guinea-Bissau",
+  "bbox": [
+   -16.97,
+   10.14,
+   -13.62,
+   12.7
+  ],
+  "wikidata": "Q1007",
+  "geofabrik": "https://download.geofabrik.de/africa/guinea-bissau/guinea-bissau-latest.osm.pbf"
+ },
+ "GY": {
+  "name": "Guyana",
+  "bbox": [
+   -61.43,
+   1.14,
+   -56.42,
+   9.19
+  ],
+  "wikidata": "Q734",
+  "geofabrik": "https://download.geofabrik.de/south-america/guyana/guyana-latest.osm.pbf"
+ },
+ "HK": {
+  "name": "Hong Kong",
+  "bbox": null,
+  "wikidata": "Q8646",
+  "geofabrik": null
+ },
+ "HM": {
+  "name": "Heard Island and McDonald Islands",
+  "bbox": null,
+  "wikidata": "Q131198",
+  "geofabrik": null
+ },
+ "HN": {
+  "name": "Honduras",
+  "bbox": [
+   -89.37,
+   12.96,
+   -81.66,
+   17.94
+  ],
+  "wikidata": "Q783",
+  "geofabrik": "https://download.geofabrik.de/central-america/honduras/honduras-latest.osm.pbf"
+ },
+ "HR": {
+  "name": "Croatia",
+  "bbox": [
+   13.08,
+   42.16,
+   19.46,
+   46.56
+  ],
+  "wikidata": "Q224",
+  "geofabrik": "https://download.geofabrik.de/europe/croatia/croatia-latest.osm.pbf"
+ },
+ "HT": {
+  "name": "Haiti",
+  "bbox": [
+   -74.83,
+   16.99,
+   -68.05,
+   21.46
+  ],
+  "wikidata": "Q790",
+  "geofabrik": "https://download.geofabrik.de/central-america/haiti-and-domrep/haiti-and-domrep-latest.osm.pbf"
+ },
+ "HU": {
+  "name": "Hungary",
+  "bbox": [
+   16.1,
+   45.73,
+   22.91,
+   48.59
+  ],
+  "wikidata": "Q28",
+  "geofabrik": "https://download.geofabrik.de/europe/hungary/hungary-latest.osm.pbf"
+ },
+ "ID": {
+  "name": "Indonesia",
+  "bbox": [
+   92.76,
+   -11.61,
+   141.03,
+   7
+  ],
+  "wikidata": "Q252",
+  "geofabrik": "https://download.geofabrik.de/asia/indonesia/indonesia-latest.osm.pbf"
+ },
+ "IE": {
+  "name": "Ireland",
+  "bbox": [
+   -14.41,
+   49.6,
+   -5.05,
+   56.87
+  ],
+  "wikidata": "Q27",
+  "geofabrik": "https://download.geofabrik.de/europe/ireland-and-northern-ireland/ireland-and-northern-ireland-latest.osm.pbf"
+ },
+ "IL": {
+  "name": "Israel",
+  "bbox": [
+   33.99,
+   29.43,
+   35.92,
+   33.46
+  ],
+  "wikidata": "Q801",
+  "geofabrik": "https://download.geofabrik.de/asia/israel-and-palestine/israel-and-palestine-latest.osm.pbf"
+ },
+ "IM": {
+  "name": "Isle of Man",
+  "bbox": null,
+  "wikidata": "Q9676",
+  "geofabrik": null
+ },
+ "IN": {
+  "name": "India",
+  "bbox": [
+   67.67,
+   5.89,
+   97.42,
+   35.74
+  ],
+  "wikidata": "Q668",
+  "geofabrik": "https://download.geofabrik.de/asia/india/india-latest.osm.pbf"
+ },
+ "IO": {
+  "name": "British Indian Ocean Territory",
+  "bbox": null,
+  "wikidata": "Q43448",
+  "geofabrik": null
+ },
+ "IQ": {
+  "name": "Iraq",
+  "bbox": [
+   38.78,
+   29.01,
+   49.56,
+   37.4
+  ],
+  "wikidata": "Q796",
+  "geofabrik": "https://download.geofabrik.de/asia/iraq/iraq-latest.osm.pbf"
+ },
+ "IR": {
+  "name": "Iran",
+  "bbox": [
+   44.02,
+   24.03,
+   63.36,
+   39.8
+  ],
+  "wikidata": "Q794",
+  "geofabrik": "https://download.geofabrik.de/asia/iran/iran-latest.osm.pbf"
+ },
+ "IS": {
+  "name": "Iceland",
+  "bbox": [
+   -25.7,
+   62.84,
+   -12.41,
+   67.51
+  ],
+  "wikidata": "Q189",
+  "geofabrik": "https://download.geofabrik.de/europe/iceland/iceland-latest.osm.pbf"
+ },
+ "IT": {
+  "name": "Italy",
+  "bbox": [
+   6.6,
+   35.07,
+   19.13,
+   47.11
+  ],
+  "wikidata": "Q38",
+  "geofabrik": "https://download.geofabrik.de/europe/italy/italy-latest.osm.pbf"
+ },
+ "JE": {
+  "name": "Jersey",
+  "bbox": null,
+  "wikidata": "Q785",
+  "geofabrik": null
+ },
+ "JM": {
+  "name": "Jamaica",
+  "bbox": [
+   -78.85,
+   16.35,
+   -75.51,
+   19.16
+  ],
+  "wikidata": "Q766",
+  "geofabrik": "https://download.geofabrik.de/central-america/jamaica/jamaica-latest.osm.pbf"
+ },
+ "JO": {
+  "name": "Jordan",
+  "bbox": [
+   34.86,
+   29.18,
+   39.32,
+   33.38
+  ],
+  "wikidata": "Q810",
+  "geofabrik": "https://download.geofabrik.de/asia/jordan/jordan-latest.osm.pbf"
+ },
+ "JP": {
+  "name": "Japan",
+  "bbox": [
+   122.56,
+   20.08,
+   154.48,
+   45.82
+  ],
+  "wikidata": "Q17",
+  "geofabrik": "https://download.geofabrik.de/asia/japan/japan-latest.osm.pbf"
+ },
+ "KE": {
+  "name": "Kenya",
+  "bbox": [
+   33.86,
+   -4.82,
+   41.98,
+   4.63
+  ],
+  "wikidata": "Q114",
+  "geofabrik": "https://download.geofabrik.de/africa/kenya/kenya-latest.osm.pbf"
+ },
+ "KG": {
+  "name": "Kyrgyzstan",
+  "bbox": [
+   69.25,
+   39.15,
+   80.28,
+   43.29
+  ],
+  "wikidata": "Q813",
+  "geofabrik": "https://download.geofabrik.de/asia/kyrgyzstan/kyrgyzstan-latest.osm.pbf"
+ },
+ "KH": {
+  "name": "Cambodia",
+  "bbox": [
+   101.85,
+   8.85,
+   107.64,
+   14.72
+  ],
+  "wikidata": "Q424",
+  "geofabrik": "https://download.geofabrik.de/asia/cambodia/cambodia-latest.osm.pbf"
+ },
+ "KI": {
+  "name": "Kiribati",
+  "bbox": [
+   -180,
+   -13.84,
+   180,
+   6.48
+  ],
+  "wikidata": "Q710",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/kiribati/kiribati-latest.osm.pbf"
+ },
+ "KM": {
+  "name": "Comoros",
+  "bbox": null,
+  "wikidata": "Q970",
+  "geofabrik": null
+ },
+ "KN": {
+  "name": "Saint Kitts and Nevis",
+  "bbox": null,
+  "wikidata": "Q763",
+  "geofabrik": null
+ },
+ "KP": {
+  "name": "North Korea",
+  "bbox": [
+   123.69,
+   37.61,
+   131.65,
+   43.03
+  ],
+  "wikidata": "Q423",
+  "geofabrik": "https://download.geofabrik.de/asia/north-korea/north-korea-latest.osm.pbf"
+ },
+ "KR": {
+  "name": "South Korea",
+  "bbox": [
+   124.31,
+   32.36,
+   132.34,
+   38.65
+  ],
+  "wikidata": "Q884",
+  "geofabrik": "https://download.geofabrik.de/asia/south-korea/south-korea-latest.osm.pbf"
+ },
+ "KW": {
+  "name": "Kuwait",
+  "bbox": [
+   34.43,
+   15.24,
+   60.95,
+   32.2
+  ],
+  "wikidata": "Q817",
+  "geofabrik": "https://download.geofabrik.de/asia/gcc-states/gcc-states-latest.osm.pbf"
+ },
+ "KY": {
+  "name": "Cayman Islands",
+  "bbox": null,
+  "wikidata": "Q5785",
+  "geofabrik": null
+ },
+ "KZ": {
+  "name": "Kazakhstan",
+  "bbox": [
+   46.42,
+   40.55,
+   87.36,
+   55.51
+  ],
+  "wikidata": "Q232",
+  "geofabrik": "https://download.geofabrik.de/asia/kazakhstan/kazakhstan-latest.osm.pbf"
+ },
+ "LA": {
+  "name": "Laos",
+  "bbox": [
+   100.08,
+   13.9,
+   107.66,
+   22.53
+  ],
+  "wikidata": "Q819",
+  "geofabrik": "https://download.geofabrik.de/asia/laos/laos-latest.osm.pbf"
+ },
+ "LB": {
+  "name": "Lebanon",
+  "bbox": [
+   34.76,
+   33.05,
+   36.64,
+   34.81
+  ],
+  "wikidata": "Q822",
+  "geofabrik": "https://download.geofabrik.de/asia/lebanon/lebanon-latest.osm.pbf"
+ },
+ "LC": {
+  "name": "Saint Lucia",
+  "bbox": null,
+  "wikidata": "Q760",
+  "geofabrik": null
+ },
+ "LI": {
+  "name": "Liechtenstein",
+  "bbox": [
+   9.47,
+   47.04,
+   9.64,
+   47.28
+  ],
+  "wikidata": "Q347",
+  "geofabrik": "https://download.geofabrik.de/europe/liechtenstein/liechtenstein-latest.osm.pbf"
+ },
+ "LK": {
+  "name": "Sri Lanka",
+  "bbox": [
+   79.16,
+   5.62,
+   82.65,
+   10.08
+  ],
+  "wikidata": "Q854",
+  "geofabrik": "https://download.geofabrik.de/asia/sri-lanka/sri-lanka-latest.osm.pbf"
+ },
+ "LR": {
+  "name": "Liberia",
+  "bbox": [
+   -14.96,
+   -0.69,
+   -7.24,
+   8.58
+  ],
+  "wikidata": "Q1014",
+  "geofabrik": "https://download.geofabrik.de/africa/liberia/liberia-latest.osm.pbf"
+ },
+ "LS": {
+  "name": "Lesotho",
+  "bbox": [
+   27,
+   -30.69,
+   29.47,
+   -28.56
+  ],
+  "wikidata": "Q1013",
+  "geofabrik": "https://download.geofabrik.de/africa/lesotho/lesotho-latest.osm.pbf"
+ },
+ "LT": {
+  "name": "Lithuania",
+  "bbox": [
+   20.61,
+   53.89,
+   26.84,
+   56.46
+  ],
+  "wikidata": "Q37",
+  "geofabrik": "https://download.geofabrik.de/europe/lithuania/lithuania-latest.osm.pbf"
+ },
+ "LU": {
+  "name": "Luxembourg",
+  "bbox": [
+   5.73,
+   49.44,
+   6.54,
+   50.19
+  ],
+  "wikidata": "Q32",
+  "geofabrik": "https://download.geofabrik.de/europe/luxembourg/luxembourg-latest.osm.pbf"
+ },
+ "LV": {
+  "name": "Latvia",
+  "bbox": [
+   19.73,
+   55.66,
+   28.26,
+   58.1
+  ],
+  "wikidata": "Q211",
+  "geofabrik": "https://download.geofabrik.de/europe/latvia/latvia-latest.osm.pbf"
+ },
+ "LY": {
+  "name": "Libya",
+  "bbox": [
+   9.37,
+   19.45,
+   25.41,
+   33.58
+  ],
+  "wikidata": "Q1016",
+  "geofabrik": "https://download.geofabrik.de/africa/libya/libya-latest.osm.pbf"
+ },
+ "MA": {
+  "name": "Morocco",
+  "bbox": [
+   -18.19,
+   20.4,
+   -0.99,
+   36.07
+  ],
+  "wikidata": "Q1028",
+  "geofabrik": "https://download.geofabrik.de/africa/morocco/morocco-latest.osm.pbf"
+ },
+ "MC": {
+  "name": "Monaco",
+  "bbox": [
+   7.4,
+   43.48,
+   7.6,
+   43.76
+  ],
+  "wikidata": "Q235",
+  "geofabrik": "https://download.geofabrik.de/europe/monaco/monaco-latest.osm.pbf"
+ },
+ "MD": {
+  "name": "Moldova",
+  "bbox": [
+   26.61,
+   45.46,
+   30.2,
+   48.5
+  ],
+  "wikidata": "Q217",
+  "geofabrik": "https://download.geofabrik.de/europe/moldova/moldova-latest.osm.pbf"
+ },
+ "ME": {
+  "name": "Montenegro",
+  "bbox": [
+   18.17,
+   41.61,
+   20.36,
+   43.57
+  ],
+  "wikidata": "Q236",
+  "geofabrik": "https://download.geofabrik.de/europe/montenegro/montenegro-latest.osm.pbf"
+ },
+ "MF": {
+  "name": "Saint-Martin",
+  "bbox": null,
+  "wikidata": "Q126125",
+  "geofabrik": null
+ },
+ "MG": {
+  "name": "Madagascar",
+  "bbox": [
+   42.3,
+   -26.59,
+   51.15,
+   -11.02
+  ],
+  "wikidata": "Q1019",
+  "geofabrik": "https://download.geofabrik.de/africa/madagascar/madagascar-latest.osm.pbf"
+ },
+ "MH": {
+  "name": "Marshall Islands",
+  "bbox": [
+   156.84,
+   1.77,
+   175.52,
+   17.95
+  ],
+  "wikidata": "Q709",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/marshall-islands/marshall-islands-latest.osm.pbf"
+ },
+ "MK": {
+  "name": "North Macedonia",
+  "bbox": [
+   20.44,
+   40.84,
+   23.05,
+   42.38
+  ],
+  "wikidata": "Q221",
+  "geofabrik": "https://download.geofabrik.de/europe/macedonia/macedonia-latest.osm.pbf"
+ },
+ "ML": {
+  "name": "Mali",
+  "bbox": [
+   -12.25,
+   10.11,
+   4.34,
+   25.1
+  ],
+  "wikidata": "Q912",
+  "geofabrik": "https://download.geofabrik.de/africa/mali/mali-latest.osm.pbf"
+ },
+ "MM": {
+  "name": "Myanmar",
+  "bbox": [
+   90.65,
+   9.51,
+   101.2,
+   28.58
+  ],
+  "wikidata": "Q836",
+  "geofabrik": "https://download.geofabrik.de/asia/myanmar/myanmar-latest.osm.pbf"
+ },
+ "MN": {
+  "name": "Mongolia",
+  "bbox": [
+   87.7,
+   41.5,
+   120.03,
+   52.2
+  ],
+  "wikidata": "Q711",
+  "geofabrik": "https://download.geofabrik.de/asia/mongolia/mongolia-latest.osm.pbf"
+ },
+ "MO": {
+  "name": "Macau",
+  "bbox": null,
+  "wikidata": "Q14773",
+  "geofabrik": null
+ },
+ "MP": {
+  "name": "Northern Mariana Islands",
+  "bbox": null,
+  "wikidata": "Q16644",
+  "geofabrik": null
+ },
+ "MQ": {
+  "name": "Martinique",
+  "bbox": null,
+  "wikidata": "Q17054",
+  "geofabrik": null
+ },
+ "MR": {
+  "name": "Mauritania",
+  "bbox": [
+   -17.36,
+   14.71,
+   -4.81,
+   27.34
+  ],
+  "wikidata": "Q1025",
+  "geofabrik": "https://download.geofabrik.de/africa/mauritania/mauritania-latest.osm.pbf"
+ },
+ "MS": {
+  "name": "Montserrat",
+  "bbox": null,
+  "wikidata": "Q13353",
+  "geofabrik": null
+ },
+ "MT": {
+  "name": "Malta",
+  "bbox": [
+   14,
+   35.51,
+   14.86,
+   36.34
+  ],
+  "wikidata": "Q233",
+  "geofabrik": "https://download.geofabrik.de/europe/malta/malta-latest.osm.pbf"
+ },
+ "MU": {
+  "name": "Mauritius",
+  "bbox": [
+   53.54,
+   -22.25,
+   64.67,
+   -9.18
+  ],
+  "wikidata": "Q1027",
+  "geofabrik": "https://download.geofabrik.de/africa/mauritius/mauritius-latest.osm.pbf"
+ },
+ "MV": {
+  "name": "Maldives",
+  "bbox": [
+   71.7,
+   -1.36,
+   74.5,
+   7.69
+  ],
+  "wikidata": "Q826",
+  "geofabrik": "https://download.geofabrik.de/asia/maldives/maldives-latest.osm.pbf"
+ },
+ "MW": {
+  "name": "Malawi",
+  "bbox": [
+   32.66,
+   -17.14,
+   35.93,
+   -9.36
+  ],
+  "wikidata": "Q1020",
+  "geofabrik": "https://download.geofabrik.de/africa/malawi/malawi-latest.osm.pbf"
+ },
+ "MX": {
+  "name": "Mexico",
+  "bbox": [
+   -132.5,
+   9.45,
+   -85.49,
+   32.73
+  ],
+  "wikidata": "Q96",
+  "geofabrik": "https://download.geofabrik.de/north-america/mexico/mexico-latest.osm.pbf"
+ },
+ "MY": {
+  "name": "Malaysia",
+  "bbox": [
+   99.25,
+   0.83,
+   119.67,
+   7.74
+  ],
+  "wikidata": "Q833",
+  "geofabrik": "https://download.geofabrik.de/asia/malaysia-singapore-brunei/malaysia-singapore-brunei-latest.osm.pbf"
+ },
+ "MZ": {
+  "name": "Mozambique",
+  "bbox": [
+   30.2,
+   -26.94,
+   42.54,
+   -9.98
+  ],
+  "wikidata": "Q1029",
+  "geofabrik": "https://download.geofabrik.de/africa/mozambique/mozambique-latest.osm.pbf"
+ },
+ "NA": {
+  "name": "Namibia",
+  "bbox": [
+   9.78,
+   -30.21,
+   25.27,
+   -16.91
+  ],
+  "wikidata": "Q1030",
+  "geofabrik": "https://download.geofabrik.de/africa/namibia/namibia-latest.osm.pbf"
+ },
+ "NC": {
+  "name": "New Caledonia",
+  "bbox": [
+   157.9,
+   -25,
+   174.1,
+   -16.89
+  ],
+  "wikidata": "Q33788",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/new-caledonia/new-caledonia-latest.osm.pbf"
+ },
+ "NE": {
+  "name": "Niger",
+  "bbox": [
+   0.11,
+   11.68,
+   16.06,
+   23.57
+  ],
+  "wikidata": "Q1032",
+  "geofabrik": "https://download.geofabrik.de/africa/niger/niger-latest.osm.pbf"
+ },
+ "NF": {
+  "name": "Norfolk Island",
+  "bbox": null,
+  "wikidata": "Q31057",
+  "geofabrik": null
+ },
+ "NG": {
+  "name": "Nigeria",
+  "bbox": [
+   2.66,
+   2.67,
+   14.69,
+   13.9
+  ],
+  "wikidata": "Q1033",
+  "geofabrik": "https://download.geofabrik.de/africa/nigeria/nigeria-latest.osm.pbf"
+ },
+ "NI": {
+  "name": "Nicaragua",
+  "bbox": [
+   -87.98,
+   10.7,
+   -82.37,
+   15.12
+  ],
+  "wikidata": "Q811",
+  "geofabrik": "https://download.geofabrik.de/central-america/nicaragua/nicaragua-latest.osm.pbf"
+ },
+ "NL": {
+  "name": "Netherlands",
+  "bbox": [
+   2.93,
+   50.74,
+   7.24,
+   54.02
+  ],
+  "wikidata": "Q55",
+  "geofabrik": "https://download.geofabrik.de/europe/netherlands/netherlands-latest.osm.pbf"
+ },
+ "NO": {
+  "name": "Norway",
+  "bbox": [
+   -11.37,
+   57.55,
+   35.53,
+   81.06
+  ],
+  "wikidata": "Q20",
+  "geofabrik": "https://download.geofabrik.de/europe/norway/norway-latest.osm.pbf"
+ },
+ "NP": {
+  "name": "Nepal",
+  "bbox": [
+   80.04,
+   26.34,
+   88.23,
+   30.48
+  ],
+  "wikidata": "Q837",
+  "geofabrik": "https://download.geofabrik.de/asia/nepal/nepal-latest.osm.pbf"
+ },
+ "NR": {
+  "name": "Nauru",
+  "bbox": [
+   163.7,
+   -3.78,
+   168.56,
+   2.7
+  ],
+  "wikidata": "Q697",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/nauru/nauru-latest.osm.pbf"
+ },
+ "NU": {
+  "name": "Niue",
+  "bbox": [
+   -172.03,
+   -22.48,
+   -166.29,
+   -16.63
+  ],
+  "wikidata": "Q34020",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/niue/niue-latest.osm.pbf"
+ },
+ "NZ": {
+  "name": "New Zealand",
+  "bbox": [
+   166,
+   -47.5,
+   179,
+   -34
+  ],
+  "wikidata": "Q664",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/new-zealand/new-zealand-latest.osm.pbf"
+ },
+ "OM": {
+  "name": "Oman",
+  "bbox": [
+   34.43,
+   15.24,
+   60.95,
+   32.2
+  ],
+  "wikidata": "Q842",
+  "geofabrik": "https://download.geofabrik.de/asia/gcc-states/gcc-states-latest.osm.pbf"
+ },
+ "PA": {
+  "name": "Panama",
+  "bbox": [
+   -83.47,
+   6.64,
+   -77.08,
+   11.21
+  ],
+  "wikidata": "Q804",
+  "geofabrik": "https://download.geofabrik.de/central-america/panama/panama-latest.osm.pbf"
+ },
+ "PE": {
+  "name": "Peru",
+  "bbox": [
+   -86.03,
+   -20.31,
+   -68.55,
+   0.07
+  ],
+  "wikidata": "Q419",
+  "geofabrik": "https://download.geofabrik.de/south-america/peru/peru-latest.osm.pbf"
+ },
+ "PF": {
+  "name": "French Polynesia",
+  "bbox": [
+   -110.13,
+   9.59,
+   -108.37,
+   11.16
+  ],
+  "wikidata": "Q30971",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/ile-de-clipperton/ile-de-clipperton-latest.osm.pbf"
+ },
+ "PG": {
+  "name": "Papua New Guinea",
+  "bbox": [
+   139.2,
+   -14.75,
+   162.81,
+   2.59
+  ],
+  "wikidata": "Q691",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/papua-new-guinea/papua-new-guinea-latest.osm.pbf"
+ },
+ "PH": {
+  "name": "Philippines",
+  "bbox": [
+   112.16,
+   4.38,
+   127.08,
+   21.54
+  ],
+  "wikidata": "Q928",
+  "geofabrik": "https://download.geofabrik.de/asia/philippines/philippines-latest.osm.pbf"
+ },
+ "PK": {
+  "name": "Pakistan",
+  "bbox": [
+   60.82,
+   23.37,
+   77.23,
+   37.11
+  ],
+  "wikidata": "Q843",
+  "geofabrik": "https://download.geofabrik.de/asia/pakistan/pakistan-latest.osm.pbf"
+ },
+ "PL": {
+  "name": "Poland",
+  "bbox": [
+   13.99,
+   48.98,
+   24.17,
+   55.23
+  ],
+  "wikidata": "Q36",
+  "geofabrik": "https://download.geofabrik.de/europe/poland/poland-latest.osm.pbf"
+ },
+ "PM": {
+  "name": "Saint Pierre and Miquelon",
+  "bbox": null,
+  "wikidata": "Q34617",
+  "geofabrik": null
+ },
+ "PN": {
+  "name": "Pitcairn Islands",
+  "bbox": [
+   -133.07,
+   -27.67,
+   -118.34,
+   -21.59
+  ],
+  "wikidata": "Q35672",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/pitcairn-islands/pitcairn-islands-latest.osm.pbf"
+ },
+ "PR": {
+  "name": "Puerto Rico",
+  "bbox": [
+   -68.32,
+   17.51,
+   -65.09,
+   18.82
+  ],
+  "wikidata": "Q1183",
+  "geofabrik": "https://download.geofabrik.de/north-america/us/puerto-rico/puerto-rico-latest.osm.pbf"
+ },
+ "PS": {
+  "name": "Palestine",
+  "bbox": [
+   33.99,
+   29.43,
+   35.92,
+   33.46
+  ],
+  "wikidata": "Q219060",
+  "geofabrik": "https://download.geofabrik.de/asia/israel-and-palestine/israel-and-palestine-latest.osm.pbf"
+ },
+ "PT": {
+  "name": "Portugal",
+  "bbox": [
+   -31.6,
+   29.7,
+   -6.17,
+   42.17
+  ],
+  "wikidata": "Q45",
+  "geofabrik": "https://download.geofabrik.de/europe/portugal/portugal-latest.osm.pbf"
+ },
+ "PW": {
+  "name": "Palau",
+  "bbox": [
+   130.1,
+   1.62,
+   136.96,
+   11.49
+  ],
+  "wikidata": "Q695",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/palau/palau-latest.osm.pbf"
+ },
+ "PY": {
+  "name": "Paraguay",
+  "bbox": [
+   -62.7,
+   -27.66,
+   -54.2,
+   -19.24
+  ],
+  "wikidata": "Q733",
+  "geofabrik": "https://download.geofabrik.de/south-america/paraguay/paraguay-latest.osm.pbf"
+ },
+ "QA": {
+  "name": "Qatar",
+  "bbox": [
+   34.43,
+   15.24,
+   60.95,
+   32.2
+  ],
+  "wikidata": "Q846",
+  "geofabrik": "https://download.geofabrik.de/asia/gcc-states/gcc-states-latest.osm.pbf"
+ },
+ "RE": {
+  "name": "Réunion",
+  "bbox": null,
+  "wikidata": "Q17070",
+  "geofabrik": null
+ },
+ "RO": {
+  "name": "Romania",
+  "bbox": [
+   20.24,
+   43.61,
+   30.28,
+   48.27
+  ],
+  "wikidata": "Q218",
+  "geofabrik": "https://download.geofabrik.de/europe/romania/romania-latest.osm.pbf"
+ },
+ "RS": {
+  "name": "Serbia",
+  "bbox": [
+   18.8,
+   42.22,
+   23.02,
+   46.2
+  ],
+  "wikidata": "Q403",
+  "geofabrik": "https://download.geofabrik.de/europe/serbia/serbia-latest.osm.pbf"
+ },
+ "RU": {
+  "name": "Russia",
+  "bbox": [
+   19.6,
+   41.1,
+   180,
+   81.9
+  ],
+  "wikidata": "Q159",
+  "geofabrik": "https://download.geofabrik.de/russia/russia-latest.osm.pbf"
+ },
+ "RW": {
+  "name": "Rwanda",
+  "bbox": [
+   28.85,
+   -2.85,
+   30.91,
+   -1.03
+  ],
+  "wikidata": "Q1037",
+  "geofabrik": "https://download.geofabrik.de/africa/rwanda/rwanda-latest.osm.pbf"
+ },
+ "SA": {
+  "name": "Saudi Arabia",
+  "bbox": null,
+  "wikidata": "Q851",
+  "geofabrik": null
+ },
+ "SB": {
+  "name": "Solomon Islands",
+  "bbox": [
+   154.58,
+   -16.13,
+   173.6,
+   -4.13
+  ],
+  "wikidata": "Q685",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/solomon-islands/solomon-islands-latest.osm.pbf"
+ },
+ "SC": {
+  "name": "Seychelles",
+  "bbox": [
+   45.68,
+   -12.56,
+   57.58,
+   -3.17
+  ],
+  "wikidata": "Q1042",
+  "geofabrik": "https://download.geofabrik.de/africa/seychelles/seychelles-latest.osm.pbf"
+ },
+ "SD": {
+  "name": "Sudan",
+  "bbox": [
+   21.78,
+   8.65,
+   39.63,
+   22.35
+  ],
+  "wikidata": "Q1049",
+  "geofabrik": "https://download.geofabrik.de/africa/sudan/sudan-latest.osm.pbf"
+ },
+ "SE": {
+  "name": "Sweden",
+  "bbox": [
+   10.54,
+   55.02,
+   24.23,
+   69.07
+  ],
+  "wikidata": "Q34",
+  "geofabrik": "https://download.geofabrik.de/europe/sweden/sweden-latest.osm.pbf"
+ },
+ "SG": {
+  "name": "Singapore",
+  "bbox": [
+   99.25,
+   0.83,
+   119.67,
+   7.74
+  ],
+  "wikidata": "Q334",
+  "geofabrik": "https://download.geofabrik.de/asia/malaysia-singapore-brunei/malaysia-singapore-brunei-latest.osm.pbf"
+ },
+ "SH": {
+  "name": "Saint Helena, Ascension and Tristan da Cunha",
+  "bbox": [
+   -15.58,
+   -43.84,
+   -2.78,
+   -4.59
+  ],
+  "wikidata": "Q192184",
+  "geofabrik": "https://download.geofabrik.de/africa/saint-helena-ascension-and-tristan-da-cunha/saint-helena-ascension-and-tristan-da-cunha-latest.osm.pbf"
+ },
+ "SI": {
+  "name": "Slovenia",
+  "bbox": [
+   13.3,
+   45.42,
+   16.61,
+   46.88
+  ],
+  "wikidata": "Q215",
+  "geofabrik": "https://download.geofabrik.de/europe/slovenia/slovenia-latest.osm.pbf"
+ },
+ "SJ": {
+  "name": "Svalbard and Jan Mayen",
+  "bbox": null,
+  "wikidata": "Q842829",
+  "geofabrik": null
+ },
+ "SK": {
+  "name": "Slovakia",
+  "bbox": [
+   16.83,
+   47.72,
+   22.58,
+   49.62
+  ],
+  "wikidata": "Q214",
+  "geofabrik": "https://download.geofabrik.de/europe/slovakia/slovakia-latest.osm.pbf"
+ },
+ "SL": {
+  "name": "Sierra Leone",
+  "bbox": [
+   -14.77,
+   5.39,
+   -10.25,
+   10.01
+  ],
+  "wikidata": "Q1044",
+  "geofabrik": "https://download.geofabrik.de/africa/sierra-leone/sierra-leone-latest.osm.pbf"
+ },
+ "SM": {
+  "name": "San Marino",
+  "bbox": null,
+  "wikidata": "Q238",
+  "geofabrik": null
+ },
+ "SN": {
+  "name": "Senegal",
+  "bbox": [
+   -19.86,
+   12.01,
+   -11.33,
+   16.71
+  ],
+  "wikidata": "Q1041",
+  "geofabrik": "https://download.geofabrik.de/africa/senegal-and-gambia/senegal-and-gambia-latest.osm.pbf"
+ },
+ "SO": {
+  "name": "Somalia",
+  "bbox": [
+   40.97,
+   -1.82,
+   52.45,
+   12.52
+  ],
+  "wikidata": "Q1045",
+  "geofabrik": "https://download.geofabrik.de/africa/somalia/somalia-latest.osm.pbf"
+ },
+ "SR": {
+  "name": "Suriname",
+  "bbox": [
+   -58.09,
+   1.81,
+   -53.32,
+   7.77
+  ],
+  "wikidata": "Q730",
+  "geofabrik": "https://download.geofabrik.de/south-america/suriname/suriname-latest.osm.pbf"
+ },
+ "SS": {
+  "name": "South Sudan",
+  "bbox": [
+   23.42,
+   3.46,
+   35.97,
+   12.24
+  ],
+  "wikidata": "Q958",
+  "geofabrik": "https://download.geofabrik.de/africa/south-sudan/south-sudan-latest.osm.pbf"
+ },
+ "ST": {
+  "name": "São Tomé and Príncipe",
+  "bbox": [
+   5.27,
+   -0.53,
+   8.37,
+   2.45
+  ],
+  "wikidata": "Q1039",
+  "geofabrik": "https://download.geofabrik.de/africa/sao-tome-and-principe/sao-tome-and-principe-latest.osm.pbf"
+ },
+ "SV": {
+  "name": "El Salvador",
+  "bbox": [
+   -90.51,
+   12.03,
+   -87.58,
+   14.46
+  ],
+  "wikidata": "Q792",
+  "geofabrik": "https://download.geofabrik.de/central-america/el-salvador/el-salvador-latest.osm.pbf"
+ },
+ "SX": {
+  "name": "Sint Maarten",
+  "bbox": null,
+  "wikidata": "Q26273",
+  "geofabrik": null
+ },
+ "SY": {
+  "name": "Syria",
+  "bbox": [
+   35.28,
+   32.3,
+   42.39,
+   37.33
+  ],
+  "wikidata": "Q858",
+  "geofabrik": "https://download.geofabrik.de/asia/syria/syria-latest.osm.pbf"
+ },
+ "SZ": {
+  "name": "Eswatini",
+  "bbox": [
+   30.78,
+   -27.32,
+   32.14,
+   -25.71
+  ],
+  "wikidata": "Q1050",
+  "geofabrik": "https://download.geofabrik.de/africa/swaziland/swaziland-latest.osm.pbf"
+ },
+ "TA": {
+  "name": "Tristan da Cunha",
+  "bbox": null,
+  "wikidata": "Q34625512",
+  "geofabrik": null
+ },
+ "TC": {
+  "name": "Turks and Caicos Islands",
+  "bbox": null,
+  "wikidata": "Q18221",
+  "geofabrik": null
+ },
+ "TD": {
+  "name": "Chad",
+  "bbox": [
+   13.4,
+   7.42,
+   24.03,
+   23.54
+  ],
+  "wikidata": "Q657",
+  "geofabrik": "https://download.geofabrik.de/africa/chad/chad-latest.osm.pbf"
+ },
+ "TF": {
+  "name": "French Southern and Antarctic Lands",
+  "bbox": null,
+  "wikidata": "Q129003",
+  "geofabrik": null
+ },
+ "TG": {
+  "name": "Togo",
+  "bbox": [
+   -0.15,
+   5.89,
+   1.82,
+   11.15
+  ],
+  "wikidata": "Q945",
+  "geofabrik": "https://download.geofabrik.de/africa/togo/togo-latest.osm.pbf"
+ },
+ "TH": {
+  "name": "Thailand",
+  "bbox": [
+   97.13,
+   5.59,
+   105.64,
+   20.47
+  ],
+  "wikidata": "Q869",
+  "geofabrik": "https://download.geofabrik.de/asia/thailand/thailand-latest.osm.pbf"
+ },
+ "TJ": {
+  "name": "Tajikistan",
+  "bbox": [
+   67.32,
+   36.66,
+   75.17,
+   41.06
+  ],
+  "wikidata": "Q863",
+  "geofabrik": "https://download.geofabrik.de/asia/tajikistan/tajikistan-latest.osm.pbf"
+ },
+ "TK": {
+  "name": "Tokelau",
+  "bbox": [
+   -176.86,
+   -11.09,
+   -167.4,
+   -6.66
+  ],
+  "wikidata": "Q36823",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/tokelau/tokelau-latest.osm.pbf"
+ },
+ "TL": {
+  "name": "Timor-Leste",
+  "bbox": [
+   123.79,
+   -9.7,
+   127.6,
+   -8.05
+  ],
+  "wikidata": "Q574",
+  "geofabrik": "https://download.geofabrik.de/asia/east-timor/east-timor-latest.osm.pbf"
+ },
+ "TM": {
+  "name": "Turkmenistan",
+  "bbox": [
+   51.83,
+   35.12,
+   66.73,
+   42.82
+  ],
+  "wikidata": "Q874",
+  "geofabrik": "https://download.geofabrik.de/asia/turkmenistan/turkmenistan-latest.osm.pbf"
+ },
+ "TN": {
+  "name": "Tunisia",
+  "bbox": [
+   7.51,
+   30.2,
+   12.07,
+   37.78
+  ],
+  "wikidata": "Q948",
+  "geofabrik": "https://download.geofabrik.de/africa/tunisia/tunisia-latest.osm.pbf"
+ },
+ "TO": {
+  "name": "Tonga",
+  "bbox": [
+   -178.65,
+   -25.69,
+   -171.3,
+   -14.15
+  ],
+  "wikidata": "Q678",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/tonga/tonga-latest.osm.pbf"
+ },
+ "TR": {
+  "name": "Turkey",
+  "bbox": [
+   25.52,
+   35.71,
+   44.86,
+   43.08
+  ],
+  "wikidata": "Q43",
+  "geofabrik": "https://download.geofabrik.de/europe/turkey/turkey-latest.osm.pbf"
+ },
+ "TT": {
+  "name": "Trinidad and Tobago",
+  "bbox": null,
+  "wikidata": "Q754",
+  "geofabrik": null
+ },
+ "TV": {
+  "name": "Tuvalu",
+  "bbox": [
+   -180,
+   -13.25,
+   180,
+   -4.06
+  ],
+  "wikidata": "Q672",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/tuvalu/tuvalu-latest.osm.pbf"
+ },
+ "TW": {
+  "name": "Taiwan",
+  "bbox": [
+   118.1,
+   20.72,
+   122.94,
+   26.61
+  ],
+  "wikidata": "Q865",
+  "geofabrik": "https://download.geofabrik.de/asia/taiwan/taiwan-latest.osm.pbf"
+ },
+ "TZ": {
+  "name": "Tanzania",
+  "bbox": [
+   29.24,
+   -11.78,
+   40.7,
+   -0.97
+  ],
+  "wikidata": "Q924",
+  "geofabrik": "https://download.geofabrik.de/africa/tanzania/tanzania-latest.osm.pbf"
+ },
+ "UA": {
+  "name": "Ukraine",
+  "bbox": [
+   22.13,
+   44,
+   40.24,
+   52.39
+  ],
+  "wikidata": "Q212",
+  "geofabrik": "https://download.geofabrik.de/europe/ukraine/ukraine-latest.osm.pbf"
+ },
+ "UG": {
+  "name": "Uganda",
+  "bbox": [
+   29.57,
+   -1.49,
+   35.02,
+   4.26
+  ],
+  "wikidata": "Q1036",
+  "geofabrik": "https://download.geofabrik.de/africa/uganda/uganda-latest.osm.pbf"
+ },
+ "UM": {
+  "name": "United States Minor Outlying Islands",
+  "bbox": null,
+  "wikidata": "Q16645",
+  "geofabrik": null
+ },
+ "US": {
+  "name": "United States",
+  "bbox": [
+   -179.2,
+   18.9,
+   -66.9,
+   71.4
+  ],
+  "wikidata": "Q30",
+  "geofabrik": "https://download.geofabrik.de/north-america/us/us-latest.osm.pbf"
+ },
+ "UY": {
+  "name": "Uruguay",
+  "bbox": [
+   -58.53,
+   -36.25,
+   -52.77,
+   -30.07
+  ],
+  "wikidata": "Q77",
+  "geofabrik": "https://download.geofabrik.de/south-america/uruguay/uruguay-latest.osm.pbf"
+ },
+ "UZ": {
+  "name": "Uzbekistan",
+  "bbox": [
+   55.97,
+   37.16,
+   73.18,
+   45.62
+  ],
+  "wikidata": "Q265",
+  "geofabrik": "https://download.geofabrik.de/asia/uzbekistan/uzbekistan-latest.osm.pbf"
+ },
+ "VA": {
+  "name": "Vatican City",
+  "bbox": null,
+  "wikidata": "Q237",
+  "geofabrik": null
+ },
+ "VC": {
+  "name": "Saint Vincent and the Grenadines",
+  "bbox": null,
+  "wikidata": "Q757",
+  "geofabrik": null
+ },
+ "VE": {
+  "name": "Venezuela",
+  "bbox": [
+   -73.39,
+   0.62,
+   -59.51,
+   15.97
+  ],
+  "wikidata": "Q717",
+  "geofabrik": "https://download.geofabrik.de/south-america/venezuela/venezuela-latest.osm.pbf"
+ },
+ "VG": {
+  "name": "British Virgin Islands",
+  "bbox": null,
+  "wikidata": "Q25305",
+  "geofabrik": null
+ },
+ "VI": {
+  "name": "United States Virgin Islands",
+  "bbox": [
+   -65.18,
+   17.28,
+   -63.95,
+   18.49
+  ],
+  "wikidata": "Q11703",
+  "geofabrik": "https://download.geofabrik.de/north-america/us/us-virgin-islands/us-virgin-islands-latest.osm.pbf"
+ },
+ "VN": {
+  "name": "Vietnam",
+  "bbox": [
+   102.09,
+   7.38,
+   114.65,
+   23.41
+  ],
+  "wikidata": "Q881",
+  "geofabrik": "https://download.geofabrik.de/asia/vietnam/vietnam-latest.osm.pbf"
+ },
+ "VU": {
+  "name": "Vanuatu",
+  "bbox": [
+   163.3,
+   -21.65,
+   173.61,
+   -12.29
+  ],
+  "wikidata": "Q686",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/vanuatu/vanuatu-latest.osm.pbf"
+ },
+ "WF": {
+  "name": "Wallis and Futuna",
+  "bbox": [
+   -179.98,
+   -16.26,
+   -174.15,
+   -9.05
+  ],
+  "wikidata": "Q35555",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/wallis-et-futuna/wallis-et-futuna-latest.osm.pbf"
+ },
+ "WS": {
+  "name": "Samoa",
+  "bbox": [
+   -174.52,
+   -15.88,
+   -170.54,
+   -10.96
+  ],
+  "wikidata": "Q683",
+  "geofabrik": "https://download.geofabrik.de/australia-oceania/samoa/samoa-latest.osm.pbf"
+ },
+ "XK": {
+  "name": "Kosovo",
+  "bbox": null,
+  "wikidata": "Q1246",
+  "geofabrik": null
+ },
+ "YE": {
+  "name": "Yemen",
+  "bbox": [
+   41.06,
+   11.36,
+   55.52,
+   19.04
+  ],
+  "wikidata": "Q805",
+  "geofabrik": "https://download.geofabrik.de/asia/yemen/yemen-latest.osm.pbf"
+ },
+ "YT": {
+  "name": "Mayotte",
+  "bbox": null,
+  "wikidata": "Q17063",
+  "geofabrik": null
+ },
+ "ZA": {
+  "name": "South Africa",
+  "bbox": [
+   15.99,
+   -47.59,
+   39.25,
+   -22.11
+  ],
+  "wikidata": "Q258",
+  "geofabrik": "https://download.geofabrik.de/africa/south-africa/south-africa-latest.osm.pbf"
+ },
+ "ZM": {
+  "name": "Zambia",
+  "bbox": [
+   21.98,
+   -18.09,
+   33.72,
+   -8.23
+  ],
+  "wikidata": "Q953",
+  "geofabrik": "https://download.geofabrik.de/africa/zambia/zambia-latest.osm.pbf"
+ },
+ "ZW": {
+  "name": "Zimbabwe",
+  "bbox": [
+   25.22,
+   -22.45,
+   33.09,
+   -15.58
+  ],
+  "wikidata": "Q954",
+  "geofabrik": "https://download.geofabrik.de/africa/zimbabwe/zimbabwe-latest.osm.pbf"
+ }
+}

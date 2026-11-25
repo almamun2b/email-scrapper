@@ -6,10 +6,10 @@ on one domain can also be a directory nobody listed yet; check it and add it to 
 
 python3 -I scripts/split-chains.py <category dir> <shops file> <chains list base, e.g. pizza-chains> <cc> [<more shops files>...]
 
-Where the chain rows go, the same rule as new-list.ts (one unscraped numbered file per list):
+Where the chain rows go, the same rule as new-list.ts (one unscraped file per list):
   - no <base>.<cc>.csv / <base>-N.<cc>.csv in the folder yet -> <base>.<cc>.csv
-  - the highest numbered chains file (-2 or more) has no output in results/emails/<category>/ yet -> appended to it
-  - otherwise (only the base exists, or the highest one is scraped) -> the next number
+  - the newest chains file (the unnumbered one counts as 1) has no output in results/emails/<category>/ yet -> appended to it
+  - otherwise (the newest one is scraped) -> the next number
 The shops files are rewritten without the chain rows. Lists that are already scraped should not be given as shops files.
 """
 import csv, re, collections, os, sys
@@ -48,7 +48,7 @@ results = os.environ.get('SCRAPER_RESULTS_DIR') or os.path.join(os.path.dirname(
 scraped = lambda f: os.path.exists(os.path.join(results, 'emails', os.path.basename(os.path.normpath(d)), f))
 if not existing:
     out = f'{base}.{cc}.csv'
-elif existing[-1][0] >= 2 and not scraped(existing[-1][1]):
+elif not scraped(existing[-1][1]):
     out = existing[-1][1]
 else:
     out = f'{base}-{existing[-1][0] + 1}.{cc}.csv'
@@ -70,8 +70,11 @@ for shops in shops_files:
         names_of[dom(r['website'])].add((r.get('name') or '').strip().lower())
 if moved:
     new = not os.path.exists(out)
+    old = b'' if new else open(out, 'rb').read()
+    eol = '\r\n' if new or b'\r\n' in old else '\n'  # appended rows keep the file's own line ending
     with open(out, 'a', newline='') as f:
-        w = csv.DictWriter(f, fieldnames=['name', 'website'], extrasaction='ignore')
+        if old and not old.endswith(b'\n'): f.write(eol)
+        w = csv.DictWriter(f, fieldnames=['name', 'website'], extrasaction='ignore', lineterminator=eol)
         if new: w.writeheader()
         w.writerows(moved)
 for shops, keep, n in plans:
