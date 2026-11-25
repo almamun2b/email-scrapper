@@ -91,6 +91,8 @@ For an end-to-end check, write a 2–4 row sample CSV outside `websites/` and ru
 
 ## Building website lists
 
+For a client brief ("TARGETS" in AU/NZ), the ready-made procedure is the `build-target-lists` skill (`.agents/skills/build-target-lists/SKILL.md`; Claude Code and opencode reach it through symlinks) and the `/find-targets <TARGETS>` command (`.agents/commands/find-targets.md`; linked into `.claude/commands`, `.opencode/commands`, `.cursor/commands`). An agent without slash commands (Codex) reads the skill file and follows it. It analyzes the targets, asks for confirmation, then pulls without web search; the rules below still apply.
+
 When the owner asks to find, search or generate websites for a category (any sector, e.g. "all dentists in NZ" or "all pizza shops in AU and NZ"):
 
 - **Where and what:** `websites/<topic>-<au|nz>/<list>.<au|nz>.csv` with header `name,website`, one row per business site. The same topic in AU and NZ gets one folder each (`dentists-au`, `dentists-nz`). Any sector is fine; a new topic is a new folder.
