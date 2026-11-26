@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import pino, { type Level, type LevelWithSilent } from 'pino';
 import pretty from 'pino-pretty';
+import { requestStop } from './stop.js';
 
 /**
  * Application logger.
@@ -152,6 +153,7 @@ export function installProcessHandlers(onShutdown: () => Promise<void>): void {
     process.on(signal, () => {
       if (stopping) process.exit(code); // second signal: don't wait for cleanup
       stopping = true;
+      requestStop(signal); // running sites stop, and what they found is not stored as finished
       log.warn({ signal }, `${signal} received, shutting down (re-run the same command to resume from the cache)`);
       const timer = setTimeout(() => process.exit(code), 5_000);
       onShutdown().catch((err) => log.error({ err }, 'cleanup during shutdown failed')).finally(() => {

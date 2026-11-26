@@ -404,7 +404,7 @@ kill 23456
 
 The scraper logs `SIGTERM received, shutting down`, closes the headless browser and exits. Stopping only the `npm` PID leaves the scraper running in the background.
 
-**Resume** after a stop, crash or reboot: run the same command again, or a plain `npm run scrape`. Sites already stored for the list in the database are skipped. This also works for an interrupted re-scrape (`--force` or an explicit file). Two runs can't work on the same file at once: the second one skips it with an error (see [Cache and resuming](#cache-and-resuming)).
+**Resume** after a stop, crash or reboot: run the same command again, or a plain `npm run scrape`. Sites already stored for the list in the database are skipped. A site still crawling when you press Ctrl+C is not stored ("stopped by Ctrl+C before it finished; not stored"), so the resume scrapes it again, reusing the pages already fetched. Rows stored after a Ctrl+C by older versions: `npx tsx scripts/drop-after-stop.ts` lists them, `--write` backs up the database, drops them and prints the command that scrapes them again. This also works for an interrupted re-scrape (`--force` or an explicit file). Two runs can't work on the same file at once: the second one skips it with an error (see [Cache and resuming](#cache-and-resuming)).
 
 After a run finishes:
 - `results/emails/<category>/<name>.csv` holds the results.

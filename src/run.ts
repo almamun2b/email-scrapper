@@ -15,6 +15,7 @@ import { undeliverable } from './mx.js';
 import { log, runId, withLogContext } from './logger.js';
 import { assignRows, loadDomainBusiness, recheckSite, uniqueLabel, uniqueRows, type Assigned, type Row } from './output.js';
 import { crossUniqueDir, fileLayout, findOutputs, groupOf, OUT_DIR, ROOT, type FileLayout } from './paths.js';
+import { isStopping, stopSignal } from './stop.js';
 import { baseHost } from './urls.js';
 
 const HARD_TIMEOUT_EXTRA_MS = 4 * 60_000; // hard safety net on top of scrapeSite's soft budget, which keeps partial results
@@ -44,6 +45,11 @@ export function runSite(site: string, opts: RunOptions, from?: { prev: SiteResul
   const onPartial = (r: SiteResult) => { partial = r; };
   return new Promise((resolve) => {
     const ctl = new AbortController();
+    // Ctrl+C stops the site at once: no new requests or browser launches while the run shuts down.
+    const stop = stopSignal();
+    const onStop = () => ctl.abort();
+    if (stop.aborted) ctl.abort();
+    else stop.addEventListener('abort', onStop, { once: true });
     let settled = false;
     let grace: NodeJS.Timeout | undefined;
     const finish = (r: SiteResult) => {
@@ -51,6 +57,7 @@ export function runSite(site: string, opts: RunOptions, from?: { prev: SiteResul
       settled = true;
       clearTimeout(hard);
       clearTimeout(grace);
+      stop.removeEventListener('abort', onStop);
       resolve(r);
     };
     const hard = setTimeout(() => {
@@ -308,11 +315,16 @@ export async function processFile(db: Db, file: string, layout: FileLayout, opts
     await Promise.all(
       sites.map((site) =>
         limit(() => withLogContext({ site }, async () => {
-          if (done.has(site) || summaryOnly) return;
+          if (done.has(site) || summaryOnly || isStopping()) return;
           const t0 = Date.now();
           log.debug('site started');
           const from = resumes.get(site);
           let r = await runSite(site, crawlOpts, from);
+          if (isStopping()) {
+            // Cut short by Ctrl+C: storing it would mark it finished, so the resume would skip it. Its pages are kept.
+            log.info({ emails: r.emails.length, pages: r.pages }, `${baseHost(new URL(site).hostname)} — stopped by Ctrl+C before it finished; not stored, scraped again when you re-run`);
+            return;
+          }
           const prev = previous.get(site);
           if (prev) {
             const merged = mergeResults(prev, r);
@@ -333,6 +345,9 @@ export async function processFile(db: Db, file: string, layout: FileLayout, opts
         })),
       ),
     );
+
+    // A stopped run writes no CSV and no list.end: the list stays interrupted and the next run resumes it.
+    if (isStopping() && !summaryOnly) return;
 
     // Outputs use the current rules even for stored rows; the database keeps what was scraped.
     const { checked, mxDropped } = await checkedResults(done, !!opts.checkMx);

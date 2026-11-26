@@ -10,6 +10,7 @@ import { ensureBrowser } from './browser.js';
 import { closeBrowser, DEFAULT_OPTIONS, QUICK_OPTIONS, setHostConcurrency } from './crawler.js';
 import { initFileLogging, installProcessHandlers, log, LOG_DIR, parseLevel, runId, withLogContext } from './logger.js';
 import { setIgnoreRobotDisallow } from './robots.js';
+import { isStopping } from './stop.js';
 import { categoryOf, fileLayout, findInputs, groupOf, IN_DIR, OUT_DIR, ROOT } from './paths.js';
 import { describeFilter } from './filter.js';
 import { LockedError } from './db/locks.js';
@@ -150,6 +151,8 @@ async function main() {
     try {
       await withLogContext({ file: layout.id }, () => processFile(store, f, layout, opts, retry, summaryOnly, newOnly, includeInterrupted, shared, parallel));
     } catch (err) {
+      // Ctrl+C closes the database under a list still finishing; that is the shutdown, not a broken file.
+      if (isStopping()) { log.debug({ input: path.relative(ROOT, f), err }, `${path.relative(IN_DIR, f)} stopped during shutdown`); return; }
       // One unreadable or broken file never stops the others.
       failedFiles++;
       if (err instanceof LockedError) log.error({ input: path.relative(ROOT, f), err }, `Skipping ${path.relative(IN_DIR, f)}: ${err.message}`);
@@ -157,7 +160,9 @@ async function main() {
     }
   };
   if (shared) await Promise.all(scrapeTargets.map(scrapeOne));
-  else for (const t of scrapeTargets) await scrapeOne(t);
+  else for (const t of scrapeTargets) { if (isStopping()) break; await scrapeOne(t); }
+  // After Ctrl+C the signal handler finishes the shutdown and exits; no run.end, so the history shows it stopped.
+  if (isStopping()) return STOPPED;
   if (dryRun) {
     for (const line of await staleState(store, findInputs(IN_DIR))) log.info(line);
     log.info('Dry run: nothing was scraped or written');
@@ -170,14 +175,18 @@ async function main() {
   return failedFiles ? 1 : 0;
 }
 
+/** main()'s answer once Ctrl+C has stopped the run: the signal handler owns the exit (after flushing the database). */
+const STOPPED = -1;
+
 const shutdown = async () => {
   await db?.close();
   await closeBrowser();
 };
 installProcessHandlers(shutdown);
 main().then(
-  (code) => process.exit(code ?? 0),
+  (code) => { if (code !== STOPPED && !isStopping()) process.exit(code ?? 0); },
   async (err) => {
+    if (isStopping()) return; // the signal handler is already shutting down and exits
     log.fatal({ err }, 'run failed');
     await shutdown().catch(() => undefined); // writes the buffered pages and frees the list locks
     process.exit(1);

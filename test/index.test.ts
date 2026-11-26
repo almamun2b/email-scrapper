@@ -21,6 +21,7 @@ import { categoryOf, fileLayout, findInputs, findOutputs, groupOf } from '../src
 import { previewFile, processFile, staleState, writeUnique } from '../src/run.js';
 import { DEFAULT_OPTIONS } from '../src/crawler.js';
 import { page, startServer } from './helpers/server.js';
+import { requestStop, resetStop } from '../src/stop.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'scraper-test-'));
 const site = (s: string, extra: Partial<SiteResult> = {}): SiteResult => ({
@@ -601,6 +602,44 @@ test('every list shares the pages already scraped, in any category', async () =>
     const first = await db.prisma.page.findFirstOrThrow({ where: { pageKey: { endsWith: '/contact' } }, include: { list: { include: { category: true } } } });
     assert.deepEqual([first.list?.category.name, first.list?.name, first.site, first.mode], ['clinics', 'one', s.url + '/a', 'http'], 'the page says who fetched it');
   } finally {
+    await db.close();
+    await s.close();
+  }
+});
+
+// ---------- Ctrl+C: a site cut short is not stored as finished ----------
+
+test('Ctrl+C: the site still crawling is not stored, no CSV or list.end is written, and the next run scrapes it', async () => {
+  const s = await startServer({
+    '/fast': page('<a href="mailto:info@fast.co.nz">mail</a>'),
+    '/slow': page('<a href="/slow/contact">Contact</a>'),
+    '/slow/contact': { body: page('<a href="mailto:info@slow.co.nz">mail</a>'), delayMs: 1500 },
+  });
+  const dir = tmp();
+  const out = path.join(dir, 'results');
+  const input = path.join(dir, 'list.csv');
+  fs.writeFileSync(input, `website\n${s.url}/fast\n${s.url}/slow\n`);
+  const layout = fileLayout('clinics', 'list', out);
+  let db = await Db.open(out);
+  try {
+    const run = processFile(db, input, layout, listOpts, null);
+    while (!s.hits.includes('/slow/contact')) await new Promise((r) => setTimeout(r, 20));
+    requestStop('SIGINT');
+    await run;
+    const stored = await db.sites.loadList('clinics', 'list');
+    assert.deepEqual([...stored.keys()], [s.url + '/fast'], 'the site cut short is not stored');
+    assert.equal(fs.existsSync(layout.outFile), false, 'no CSV from a stopped run');
+    assert.equal((await listEnds(db)).length, 0);
+    assert.ok(await db.runs.interrupted('clinics', 'list'), 'the list stays interrupted, so the next run resumes it');
+    await db.close();
+
+    resetStop();
+    db = await Db.open(out);
+    await processFile(db, input, layout, listOpts, null);
+    assert.deepEqual(rowsOf(layout.outFile).sort(), ['info@fast.co.nz', 'info@slow.co.nz']);
+    assert.equal(s.hits.filter((h) => h === '/fast').length, 1, 'the stored site is not crawled again');
+  } finally {
+    resetStop();
     await db.close();
     await s.close();
   }

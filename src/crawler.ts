@@ -4,6 +4,7 @@ import { makeBrowserFetcher, firstLine, type Fetched, type Fetcher, type Validat
 import { businessName, demoteRolePrefixes, demoteSharedPageNames, extractFromDom, isGenericTitle, looksJsRendered, type EmailSource, type Found } from './extract.js';
 import { httpGet, type FailKind } from './http.js';
 import { log } from './logger.js';
+import { isStopping } from './stop.js';
 import { allowed, blockReason, loadRobots, ROBOTS_UNAVAILABLE, robotsAllow, sitemapsOf, type RobotsBlock, type RobotsRules } from './robots.js';
 import { NOT_MODIFIED, type Mode, type PageRecord, type PagesView } from './db/pages-repo.js';
 import { loadSitemapUrls } from './sitemap.js';
@@ -392,6 +393,7 @@ async function runQueue(c: SiteCrawl, fetcher: Fetcher, maxPages: number, opts: 
     }
   });
   await Promise.all(workers);
+  if (outOfTime && isStopping()) return 'time'; // Ctrl+C: run.ts discards this result, so there is nothing to continue
   if (outOfTime && c.queue.size) {
     const why = opts.signal?.aborted ? 'stopped at the hard time limit' : 'time budget used up';
     log.info({ pages: c.pages, emails: c.emails.size, queued: c.queue.size }, `${why} after ${c.pages} pages (${c.queue.size} still queued); keeping the ${c.emails.size} emails found so far; continue with --retry-budget-queued`);
