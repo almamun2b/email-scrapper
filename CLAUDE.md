@@ -70,7 +70,7 @@ Pipeline: `index.ts` (command line, file selection) → `run.ts` (per-file orche
 - **Input dedupe is host + path** (`readSites()`), so multiple dealer pages on one group domain are separate sites.
 - **Section focus.** `sectionPrefix()` turns a deep, cross-domain or input-specified landing path into a section. Pages inside it get a −20 priority score (fetched sooner), outside it +15. Sitemap seeds are filtered to it. Emails on its sub-pages get the page `<h1>` as `pageTitle`.
 - **Concurrency layers:**
-  - 12 sites in parallel (`index.ts`).
+  - 12 sites in parallel (`index.ts`). With `--parallel-files` every list shares one pool, and the lists queue their sites into it in alphabetical order (`queueTurns()` in `run.ts`), whichever finishes its setup first. Lists (found or named) are always ordered by `compareInputs()` in `paths.ts`: folder by folder, case-insensitive, numbers as numbers, a list's `-2`, `-3` parts right after it.
   - Per-site page workers.
   - A global per-server `p-limit(3)` with the server's gap (`withHostSlot()` in `http.ts`), used per redirect hop by `httpGet` and per navigation by the browser, because many input domains can redirect to one server. 429/503 and transient network errors are retried once; DNS/refused/TLS errors are not. Each 429/503 also doubles that server's request gap (1–10 s), and normal answers halve it.
   - A global browser page limit of 4.

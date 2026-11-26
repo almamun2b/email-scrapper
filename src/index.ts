@@ -11,11 +11,11 @@ import { closeBrowser, DEFAULT_OPTIONS, QUICK_OPTIONS, setHostConcurrency } from
 import { initFileLogging, installProcessHandlers, log, LOG_DIR, parseLevel, runId, withLogContext } from './logger.js';
 import { setIgnoreRobotDisallow } from './robots.js';
 import { isStopping } from './stop.js';
-import { categoryOf, fileLayout, findInputs, groupOf, IN_DIR, OUT_DIR, ROOT } from './paths.js';
+import { categoryOf, compareInputs, fileLayout, findInputs, groupOf, IN_DIR, OUT_DIR, ROOT } from './paths.js';
 import { describeFilter } from './filter.js';
 import { LockedError } from './db/locks.js';
 import { Db } from './db/open.js';
-import { describe, filteredPath, filterFile, fmtDuration, previewFile, processFile, runUnique, staleState, type RunOptions } from './run.js';
+import { describe, filteredPath, filterFile, fmtDuration, previewFile, processFile, queueTurns, runUnique, staleState, type RunOptions } from './run.js';
 
 let db: Db | undefined;
 
@@ -86,7 +86,8 @@ async function main() {
   if (!summaryOnly) log.info(`Crawl options: ${describe(opts)}`);
   if (ignoreRobotDisallow && !summaryOnly) log.warn('robots.txt Disallow rules are ignored this run (--ignore-robot-disallow); a 5xx robots.txt and the Crawl-delay still apply');
   if (filter) log.info(`Filter: ${describeFilter(filter)} (applied to the outputs, from the stored results; scraping still collects every email)`);
-  const files = fileArgs.map((f) => path.resolve(f));
+  // Named files run alphabetically too (`compareInputs`), whatever order they were given in.
+  const files = fileArgs.map((f) => path.resolve(f)).sort(compareInputs);
   if (!files.length && !fs.existsSync(IN_DIR)) throw new Error(`No input files given and ${path.relative(ROOT, IN_DIR)}/ does not exist`);
   const targets = (files.length ? files : findInputs(IN_DIR)).map((f) => {
     const layout = fileLayout(groupOf(f), path.basename(f, path.extname(f)));
@@ -147,9 +148,12 @@ async function main() {
   const parallel = parallelFiles && scrapeTargets.length > 1;
   const shared = parallel ? pLimit(opts.concurrency) : undefined;
   if (parallel) log.info({ files: scrapeTargets.length, concurrency: opts.concurrency }, `Scraping ${scrapeTargets.length} lists in parallel (--parallel-files); their sites share one ${opts.concurrency}-site pool`);
-  const scrapeOne = async ({ file: f, layout }: (typeof scrapeTargets)[number]) => {
+  // The lists set up at once but queue their sites into the shared pool in input (alphabetical) order.
+  const turns = shared ? queueTurns(scrapeTargets.length) : undefined;
+  const scrapeOne = async ({ file: f, layout }: (typeof scrapeTargets)[number], i: number) => {
+    const turn = turns?.[i];
     try {
-      await withLogContext({ file: layout.id }, () => processFile(store, f, layout, opts, retry, summaryOnly, newOnly, includeInterrupted, shared, parallel));
+      await withLogContext({ file: layout.id }, () => processFile(store, f, layout, opts, retry, summaryOnly, newOnly, includeInterrupted, shared, parallel, turn));
     } catch (err) {
       // Ctrl+C closes the database under a list still finishing; that is the shutdown, not a broken file.
       if (isStopping()) { log.debug({ input: path.relative(ROOT, f), err }, `${path.relative(IN_DIR, f)} stopped during shutdown`); return; }
@@ -157,10 +161,12 @@ async function main() {
       failedFiles++;
       if (err instanceof LockedError) log.error({ input: path.relative(ROOT, f), err }, `Skipping ${path.relative(IN_DIR, f)}: ${err.message}`);
       else log.error({ input: path.relative(ROOT, f), err }, `${path.relative(ROOT, f)} failed and was skipped; stack trace in logs/error-<date>.log`);
+    } finally {
+      turn?.open(); // a list that failed or returned before queueing its sites never holds up the lists after it
     }
   };
   if (shared) await Promise.all(scrapeTargets.map(scrapeOne));
-  else for (const t of scrapeTargets) { if (isStopping()) break; await scrapeOne(t); }
+  else for (const [i, t] of scrapeTargets.entries()) { if (isStopping()) break; await scrapeOne(t, i); }
   // After Ctrl+C the signal handler finishes the shutdown and exits; no run.end, so the history shows it stopped.
   if (isStopping()) return STOPPED;
   if (dryRun) {

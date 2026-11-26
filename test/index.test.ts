@@ -17,8 +17,8 @@ import { setHostConcurrency } from '../src/crawler.js';
 import { resetHostPacing } from '../src/http.js';
 import { readSites } from '../src/input.js';
 import { assignRows, recheckSite, safeCell, uniqueLabel, uniqueRows } from '../src/output.js';
-import { categoryOf, fileLayout, findInputs, findOutputs, groupOf } from '../src/paths.js';
-import { previewFile, processFile, staleState, writeUnique } from '../src/run.js';
+import { categoryOf, compareInputs, fileLayout, findInputs, findOutputs, groupOf } from '../src/paths.js';
+import { previewFile, processFile, queueTurns, staleState, writeUnique } from '../src/run.js';
 import { DEFAULT_OPTIONS } from '../src/crawler.js';
 import { page, startServer } from './helpers/server.js';
 import { requestStop, resetStop } from '../src/stop.js';
@@ -373,6 +373,21 @@ test('findInputs and findOutputs walk one level of category folders', () => {
   assert.deepEqual([...findOutputs(d)].map(([g, f]) => [g, f.map((x) => path.basename(x))]), [['dealers', ['a.csv']]]);
 });
 
+test('findInputs lists alphabetically: folder by folder, the -2, -10 parts of a list right after it, case-insensitive', () => {
+  const d = tmp();
+  const put = (...p: string[]) => { fs.mkdirSync(path.dirname(path.join(d, ...p)), { recursive: true }); fs.writeFileSync(path.join(d, ...p), 'x'); };
+  const want = [
+    ['a', 'one.csv'], ['a-b', 'one.csv'], ['m.csv'],
+    ['pets-au', 'Shops.au.csv'], ['pets-au', 'venues.au.csv'], ['pets-au', 'venues-2.au.csv'], ['pets-au', 'venues-10.au.csv'],
+    ['pets-au', 'venues-chains.au.csv'], ['pets-au', 'venues-chains-2.au.csv'], ['pets-au', 'vets.au.csv'],
+  ].map((p) => path.join(...p));
+  for (const p of [...want].reverse()) put(p);
+  assert.deepEqual(findInputs(d).map((f) => path.relative(d, f)), want);
+  // Files named on the command line (relative or absolute) sort the same way.
+  const named = ['venues-2.au.csv', 'venues-chains.au.csv', 'venues.au.csv'].map((f) => path.join(d, 'pets-au', f));
+  assert.deepEqual([...named].sort(compareInputs).map((f) => path.basename(f)), ['venues.au.csv', 'venues-2.au.csv', 'venues-chains.au.csv']);
+});
+
 // ---------- audit 2026-10-13 ----------
 
 test('--budget must be more than 0 minutes (B13)', () => {
@@ -707,6 +722,54 @@ test('--parallel-files: a list is scraped while another list still waits on its 
     assert.ok(Math.min(hitAt(s, '/b1'), hitAt(s, '/b2')) < slowDone, 'B ran while A was still waiting on its slow site');
     const emails = rowsOf(fileLayout('clinics', 'fast-list', out).outFile).sort();
     assert.deepEqual(emails, ['b1@acme.co.nz', 'b2@acme.co.nz']);
+  } finally {
+    await db.close();
+    await s.close();
+  }
+});
+
+test('queueTurns: each turn waits for the one before it to open; opening twice is harmless', async () => {
+  const [t0, t1, t2] = queueTurns(3);
+  const order: string[] = [];
+  const done = Promise.all([t1.wait.then(() => order.push('1')), t2.wait.then(() => order.push('2'))]);
+  await t0.wait;
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(order, [], 'turn 1 is still closed while turn 0 has not opened');
+  t0.open();
+  t0.open();
+  await t1.wait;
+  assert.deepEqual(order, ['1']);
+  t1.open();
+  t2.open();
+  await done;
+  assert.deepEqual(order, ['1', '2']);
+});
+
+test('--parallel-files: lists claim the shared pool in input order, whichever finishes its setup first', async () => {
+  setHostConcurrency(3);
+  resetHostPacing();
+  const s = await startServer({
+    '/a': page('<a href="mailto:a@acme.co.nz">mail</a>'),
+    '/b': page('<a href="mailto:b@acme.co.nz">mail</a>'),
+  });
+  const dir = tmp();
+  const out = path.join(dir, 'results');
+  const db = await Db.open(out);
+  try {
+    const a = writeList(dir, 'a-list', [`${s.url}/a`]);
+    const b = writeList(dir, 'b-list', [`${s.url}/b`]);
+    // One slot, and B gets going 100 ms before A: without turns B's site would be queued (and fetched) first.
+    const shared = pLimit(1);
+    const turns = queueTurns(2);
+    const run = (f: string, name: string, i: number) =>
+      processFile(db, f, fileLayout('clinics', name, out), parallelOpts, null, false, false, false, shared, true, turns[i]).finally(() => turns[i].open());
+    await Promise.all([
+      new Promise((r) => setTimeout(r, 100)).then(() => run(a, 'a-list', 0)),
+      run(b, 'b-list', 1),
+    ]);
+    assert.ok(hitAt(s, '/a') < hitAt(s, '/b'), 'A (first in input order) was fetched before B');
+    assert.deepEqual(rowsOf(fileLayout('clinics', 'a-list', out).outFile), ['a@acme.co.nz']);
+    assert.deepEqual(rowsOf(fileLayout('clinics', 'b-list', out).outFile), ['b@acme.co.nz']);
   } finally {
     await db.close();
     await s.close();

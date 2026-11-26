@@ -85,7 +85,33 @@ export const crossUniqueDir = (outDir = OUT_DIR) => path.join(outDir, EMAILS_NAM
 
 const isCsv = (e: fs.Dirent) => e.isFile() && e.name.toLowerCase().endsWith('.csv');
 
-/** Input lists: websites/*.csv (uncategorized) and websites/<category>/*.csv, sorted. */
+const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+/** `<list>[-<n>][.<cc>]` of a path segment (`.csv` dropped): the list, its country code and its part number (none = 1). */
+const nameKey = (segment: string) => {
+  const name = segment.replace(/\.csv$/i, '');
+  const m = /^(.*?)(?:-(\d+))?(\.[a-z]{2})?$/i.exec(name)!;
+  return { list: m[1] || name, cc: m[3] ?? '', part: m[2] ? Number(m[2]) : 1, name };
+};
+
+/**
+ * Alphabetical order of input lists: folder by folder, then the list name, case-insensitive with numbers as
+ * numbers, and a list's parts right after it in number order (`venues`, `venues-2`, `venues-10`, `venues-chains`).
+ * Plain path order put `venues-2.au.csv` before `venues.au.csv` (`-` sorts before `.`).
+ */
+export function compareInputs(a: string, b: string): number {
+  const sa = path.resolve(a).split(path.sep);
+  const sb = path.resolve(b).split(path.sep);
+  for (let i = 0; i < Math.min(sa.length, sb.length); i++) {
+    if (sa[i] === sb[i]) continue;
+    const ka = nameKey(sa[i]);
+    const kb = nameKey(sb[i]);
+    return collator.compare(ka.list, kb.list) || collator.compare(ka.cc, kb.cc) || ka.part - kb.part
+      || collator.compare(ka.name, kb.name) || (sa[i] < sb[i] ? -1 : 1);
+  }
+  return sa.length - sb.length;
+}
+
+/** Input lists: websites/*.csv (uncategorized) and websites/<category>/*.csv, in alphabetical order (`compareInputs`). */
 export function findInputs(inDir = IN_DIR): string[] {
   if (!fs.existsSync(inDir)) return [];
   const files: string[] = [];
@@ -98,7 +124,7 @@ export function findInputs(inDir = IN_DIR): string[] {
       }
     }
   }
-  return files.sort();
+  return files.sort(compareInputs);
 }
 
 /** Output CSVs per group folder (results/emails/<group>/*.csv, not its unique/ or filtered/ subfolders); the cross-category emails/unique/ is not a group. */

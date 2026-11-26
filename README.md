@@ -182,7 +182,7 @@ results/emails/car-dealers-au/unique/car-dealers-au.exclude-suffix-de-edu-gov.cs
 
 | Command | What it does |
 |---|---|
-| `npm run scrape` | Scrape every list in `websites/` (and its category folders) that has no output in `results/` yet |
+| `npm run scrape` | Scrape every list in `websites/` (and its category folders) that has no output in `results/` yet. Lists run in alphabetical order, folder by folder, with a list's `-2`, `-3` parts right after it (`venues`, `venues-2`, `venues-chains`); files named on the command line are sorted the same way |
 | `npm run scrape -- websites/car-dealers-au/toyota.au.csv [more.csv …]` | Scrape specific files, like a plain run: lists with an output are skipped, interrupted ones resume. Add `--force` to scrape them again |
 | `npm run scrape -- --force` | Re-scrape all files in `websites/` from scratch |
 | `npm run scrape -- --new-only [websites/car-dealers-au/toyota.au.csv]` | For a list that was already scraped and then got more websites: keep the stored results and crawl only the sites not in it, then rebuild the CSV and log from all of them. Without a file it covers every list under `websites/`. Not combinable with `--force` or `--summary-only` |
@@ -205,7 +205,7 @@ results/emails/car-dealers-au/unique/car-dealers-au.exclude-suffix-de-edu-gov.cs
 | `npm run scrape -- --browser-pages=N` | Cap the headless-browser requests per site (60; `0` turns the browser fallback off) |
 | `npm run scrape -- --max-depth=N` | Cap the click levels followed from the start page (`0` = unlimited, the default) |
 | `npm run scrape -- --concurrency=N --page-concurrency=N --host-concurrency=N` | Websites crawled in parallel (12), page requests within one site (3), requests to one server across all sites (3) |
-| `npm run scrape -- --parallel-files` | Scrape several input lists at once: their sites share one `--concurrency` pool, so the slow tail of one list no longer idles the slots another list's sites could fill. Without it, lists scrape one after another |
+| `npm run scrape -- --parallel-files` | Scrape several input lists at once: their sites share one `--concurrency` pool, so the slow tail of one list no longer idles the slots another list's sites could fill. Lists claim the pool in the same alphabetical order as without it: all of one list's sites are queued before the next list's. Without it, lists scrape one after another |
 | `npm run scrape -- --revalidate[=DAYS]` | Ask again about stored pages older than `DAYS` days (30); with no number, about every stored page once this run |
 | `npm run scrape -- --ignore-robot-disallow` | Crawl pages robots.txt Disallows anyway. A robots.txt that answers 5xx still keeps the site out, and the Crawl-delay still applies. With `--retry-failed`, also re-crawls the sites an earlier run recorded as `robots-disallowed`. See [Politeness and robots.txt](#politeness-and-robotstxt) |
 | `npm run scrape -- --quick` | Lighter, faster crawl (150 pages, 10 min per site). See [Crawl options](#crawl-options-depth-and-limits) |
@@ -273,7 +273,7 @@ There is **no depth limit by default**. The crawler follows links as deep as the
 | `--max-depth=N` | Max click level to follow from the start page. `0` = unlimited | 0 (unlimited) | 0 (unlimited) |
 | `--budget=MIN` | Soft time budget per site in minutes. When it runs out, the site stops, keeps what it found and saves the pages it still had queued, so `--retry-budget-queued` can continue it later. A hard stop happens 4 minutes later, and it also keeps (and saves) what was found | 20 | 10 |
 | `--concurrency=N` | Websites crawled in parallel | 12 | 12 |
-| `--parallel-files` | Several input lists scrape at once, and their sites share one `--concurrency` pool (each list's summary and CSV is still written when its own sites finish). Without it, lists scrape one after another | off | off |
+| `--parallel-files` | Several input lists scrape at once, and their sites share one `--concurrency` pool (each list's summary and CSV is still written when its own sites finish). Lists queue their sites in alphabetical order. Without it, lists scrape one after another | off | off |
 | `--page-concurrency=N` | Parallel page requests within one site (HTTP phase) | 3 | 3 |
 | `--host-concurrency=N` | Parallel requests to one server, across all sites | 3 | 3 |
 | `--revalidate[=DAYS]` | Pages already scraped in the category (see [Pages are scraped once](#pages-are-scraped-once-per-category)) are asked about again when older than `DAYS` days. With no number, every stored page is asked about once in this run | 30 days | 30 days |

@@ -25,7 +25,8 @@ Crawl limits (defaults: deep crawl)
   --page-concurrency=N       page requests in parallel within one site (3)
   --host-concurrency=N       requests in parallel to one server, across all sites (3)
   --parallel-files           scrape several lists at once: their sites share one --concurrency pool,
-                             so the slow tail of one list no longer idles the slots of another
+                             so the slow tail of one list no longer idles the slots of another;
+                             lists claim the pool in alphabetical order
 
 Pages already scraped (kept in results/db/scraper.db for every category; a page is never requested twice)
   --revalidate[=DAYS]        ask again for stored pages older than DAYS days (30); with no number, for every stored page once

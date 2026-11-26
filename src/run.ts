@@ -240,12 +240,32 @@ function summarize(layout: FileLayout, sites: string[], done: Map<string, SiteRe
  * `retry` is set for a --retry-* run: only the sites it selects are crawled, the rest come from the stored results.
  * `newOnly` keeps the stored results of a finished run too, so only sites that aren't in them are crawled.
  */
+/** A list's place in the queue of the shared --parallel-files pool: `wait` until the list before it has queued its sites, then `open()`. */
+export interface QueueTurn { wait: Promise<void>; open: () => void }
+
+/**
+ * `n` turns chained in order: turn `i` waits until turn `i-1` opens (turn 0 is open at once). Lists set up in
+ * parallel but queue their sites in input (alphabetical) order, so the shared pool takes them in that order.
+ * `open()` may be called more than once.
+ */
+export function queueTurns(n: number): QueueTurn[] {
+  let prev: Promise<void> = Promise.resolve();
+  return Array.from({ length: n }, () => {
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => { open = resolve; });
+    const turn = { wait: prev, open };
+    prev = opened;
+    return turn;
+  });
+}
+
 /**
  * `siteLimit` (--parallel-files) is the one site-concurrency pool shared by every list of the run; without it
  * the list makes its own. `labelSites` prefixes the per-site progress lines with the list's id, so lines of
- * several lists interleaving in one log stay readable.
+ * several lists interleaving in one log stay readable. `turn` (from `queueTurns()`) makes the lists queue their
+ * sites into the shared pool in input order whichever finishes its setup first; the caller opens it if this throws.
  */
-export async function processFile(db: Db, file: string, layout: FileLayout, opts: RunOptions, retry: RetryFlags | null, summaryOnly = false, newOnly = false, includeInterrupted = false, siteLimit?: LimitFunction, labelSites = false): Promise<void> {
+export async function processFile(db: Db, file: string, layout: FileLayout, opts: RunOptions, retry: RetryFlags | null, summaryOnly = false, newOnly = false, includeInterrupted = false, siteLimit?: LimitFunction, labelSites = false, turn?: QueueTurn): Promise<void> {
   const startedAt = Date.now();
   const { group: cat, base: list, outFile } = layout;
   const rel = (f: string) => path.relative(ROOT, f);
@@ -312,8 +332,9 @@ export async function processFile(db: Db, file: string, layout: FileLayout, opts
 
     let n = sites.filter((s) => done.has(s)).length;
     const limit = siteLimit ?? pLimit(opts.concurrency);
-    await Promise.all(
-      sites.map((site) =>
+    // The list before this one has queued all its sites; p-limit queues ours synchronously in map(), then the next list may.
+    await turn?.wait;
+    const queued = sites.map((site) =>
         limit(() => withLogContext({ site }, async () => {
           if (done.has(site) || summaryOnly || isStopping()) return;
           const t0 = Date.now();
@@ -343,8 +364,9 @@ export async function processFile(db: Db, file: string, layout: FileLayout, opts
           if (r.error && !r.emails.length) log.warn(fields, msg);
           else log.info(fields, msg);
         })),
-      ),
     );
+    turn?.open();
+    await Promise.all(queued);
 
     // A stopped run writes no CSV and no list.end: the list stays interrupted and the next run resumes it.
     if (isStopping() && !summaryOnly) return;
