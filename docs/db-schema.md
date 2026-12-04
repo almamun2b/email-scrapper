@@ -125,3 +125,7 @@ Before 2026-11 the same data lived in `pages.jsonl` (+ `pages.idx`), `sites.json
 - run it with no scrape running. `npm run db:verify` then compares everything against the old files (`-- --every=50` samples the pages, `-- --skip=pages`).
 
 The old files can be removed by the owner once the verification has passed; nothing reads them afterwards.
+
+## Progress report
+
+`npm run status` (`scripts/status.ts`) opens the database read-only and combines `SitesRepo.currentStats()` (per list: sites stored in the newest generation, with emails, failed, retry flags), `RunsRepo.latestEnds()` / `interruptedLists()` / `runInfo()`, the live locks (`Db.liveLocks()`, with run id and time) and the input lists under `websites/`. A run counts as running only while it holds a live `list_locks` row; a `runs` row without `ended_at` whose process is gone (a crash or kill) is ignored.

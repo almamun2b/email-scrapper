@@ -13,6 +13,7 @@ npm install && npx playwright install chromium   # setup
 npm run db:import                                # one-time: import the old JSON-lines files (results/db/*.jsonl) into results/db/scraper.db; resumable, never changes them; no scrape running
 npm run db:verify                                # check the SQLite database against the old JSON-lines files (-- --every=50 samples the pages)
 npm run db:migrate:dev -- --name x               # after editing prisma/schema.prisma: create + apply a migration (use DATABASE_URL=file:/tmp/dev.db while developing); db:generate rebuilds the client
+npm run status                                   # progress: lists/sites/categories done and left, what is running, speed, retry candidates; read-only, fine during a scrape (--all, --category=a,b, --json)
 npm run db:studio                                # Prisma Studio on the database
 npm run db:clear-pages -- --older-than=30        # page cache: count pages fetched >30 days ago (--all: every page); --write deletes them + VACUUM; only `pages`, never results/history; refused while a scrape runs
 npm run db:move-results -- --from=old-cat --to=new-cat  # after re-sorting a category: copy stored site results to the new lists (dry run; --write backs up first)

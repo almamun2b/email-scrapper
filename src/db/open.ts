@@ -80,7 +80,7 @@ export class Db {
   }
 
   /** Lists another live run is working on right now. */
-  liveLocks(): Promise<{ list: string; pid: number }[]> {
+  liveLocks(): Promise<{ list: string; pid: number; run: string; at: number }[]> {
     return this.locks.live();
   }
 

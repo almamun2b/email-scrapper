@@ -236,6 +236,18 @@ Progress is printed one line per site:
 [39/142] adhb.health.nz — 0 emails, 0 pages, robots-disallowed (10s)
 ```
 
+### Checking overall progress
+
+`npm run status` reports how far the scraping is, without touching anything (it reads the database and `websites/`, so it is safe while a scrape is running):
+
+```bash
+npm run status
+```
+
+It prints, in order: the totals (lists done / running / interrupted / not started, sites scraped and left, categories done and in progress, emails), a table per category, the lists that are not finished, what is running now (run, PID, how long, options, current speed and a rough time left), retry candidates (`--retry-failed`, `--retry-budget-queued`, `--retry-capped`, `--retry-rate-limited`), failure reasons of the finished lists, stale locks, and lists stored in the database whose input file is gone. Options: `--all` (also list the finished files), `--category=a,b` (only these folders under `websites/`), `--json`.
+
+A list is **done** when its output CSV exists and its last scrape finished, **running** while a live scrape holds it, **interrupted** when a scrape was cut off (the next plain run resumes it), **not started** with no output and no stored sites. **Left** is the sites of the input list with no stored result yet; a finished list whose input grew since is shown as **grown** (`--new-only` scrapes just the new sites). Email counts of unfinished lists are per site as stored (marked `~`); a finished list shows its unique emails.
+
 With `--parallel-files`, the lines of the lists running at once are prefixed with the list's name, so interleaved lines stay readable:
 
 ```

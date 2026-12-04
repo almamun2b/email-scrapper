@@ -15,6 +15,7 @@
     "db:deploy": "prisma migrate deploy",
     "db:studio": "prisma studio",
     "db:import": "node --import tsx scripts/db-import.ts",
+    "status": "node --import tsx scripts/status.ts",
     "db:clear-pages": "node --import tsx scripts/clear-pages.ts",
     "db:move-results": "node --import tsx scripts/move-results.ts"
   },

@@ -1,5 +1,5 @@
 import { Prisma as P } from '../generated/prisma/client.js';
-import { num } from './codec.js';
+import { json, num } from './codec.js';
 import type { Prisma } from './client.js';
 import type { ListDirectory } from './lists.js';
 
@@ -125,5 +125,29 @@ export class RunsRepo {
       WHERE lr.ended_at IS NULL AND lr.id = (SELECT MAX(id) FROM list_runs WHERE list_id = lr.list_id)
       ORDER BY c.name, l.name`;
     return rows.map((r) => ({ cat: r.cat, list: r.list, start: { run: r.run, generation: num(r.generation), at: num(r.at), ...(num(r.legacy) ? { legacy: true } : {}) } }));
+  }
+
+  /** The newest finished processing of every list: when it ended, how, and its counts (`uniqueEmails`, `failed`, ...). For `npm run status`. */
+  async latestEnds(): Promise<{ cat: string; list: string; endedAt: number; status: string | null; counts: Record<string, number> | undefined; reasons: Record<string, number> | undefined }[]> {
+    const rows = await this.prisma.$queryRaw<{ cat: string; list: string; ended_at: bigint | number; status: string | null; counts: unknown; reasons: unknown }[]>`
+      SELECT c.name AS cat, l.name AS list, lr.ended_at AS ended_at, lr.status AS status, lr.counts AS counts, lr.reasons AS reasons
+      FROM list_runs lr JOIN lists l ON l.id = lr.list_id JOIN categories c ON c.id = l.category_id
+      WHERE lr.ended_at IS NOT NULL AND lr.id = (SELECT MAX(id) FROM list_runs WHERE list_id = lr.list_id AND ended_at IS NOT NULL)`;
+    return rows.map((r) => ({ cat: r.cat, list: r.list, endedAt: num(r.ended_at), status: r.status, counts: json<Record<string, number>>(r.counts), reasons: json<Record<string, number>>(r.reasons) }));
+  }
+
+  /** What the given runs were started with (argv and options), by run id. */
+  async runInfo(ids: string[]): Promise<Map<string, { pid: number | null; startedAt: number; argv: string[]; options: Record<string, unknown> }>> {
+    const out = new Map<string, { pid: number | null; startedAt: number; argv: string[]; options: Record<string, unknown> }>();
+    if (!ids.length) return out;
+    const rows = await this.prisma.run.findMany({ where: { id: { in: ids } } });
+    for (const r of rows) out.set(r.id, { pid: r.pid, startedAt: r.startedAt.getTime(), argv: Array.isArray(r.argv) ? (r.argv as string[]) : [], options: (r.options && typeof r.options === 'object' && !Array.isArray(r.options) ? r.options : {}) as Record<string, unknown> });
+    return out;
+  }
+
+  /** The time of the newest run that finished, if any. */
+  async lastRunEnd(): Promise<number | undefined> {
+    const r = await this.prisma.run.findFirst({ where: { endedAt: { not: null } }, orderBy: { endedAt: 'desc' }, select: { endedAt: true } });
+    return r?.endedAt?.getTime();
   }
 }

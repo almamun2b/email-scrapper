@@ -13,6 +13,21 @@ export interface ListRef {
   run: string;
 }
 
+/** What a list's newest generation holds, in numbers (`SitesRepo.currentStats`). */
+export interface ListStats {
+  cat: string;
+  list: string;
+  generation: number;
+  stored: number;
+  withEmails: number;
+  failed: number;
+  emails: number; // as stored, before the CSV's per-email dedupe and current name/email rules
+  budgetQueued: number; // sites --retry-budget-queued would continue
+  capped: number; // sites --retry-capped would continue
+  rateLimited: number; // sites --retry-rate-limited would fetch
+  lastWritten: number;
+}
+
 /** One stored result with where it belongs. */
 export interface StoredSite {
   cat: string;
@@ -112,6 +127,37 @@ export class SitesRepo {
       WHERE s.generation = (SELECT MAX(generation) FROM site_results WHERE list_id = s.list_id)
       GROUP BY s.list_id, s.generation ORDER BY c.name, l.name`;
     return rows.map((r) => ({ cat: r.cat, list: r.list, generation: num(r.generation), sites: num(r.sites) }));
+  }
+
+  /** Per list, what its newest generation holds: sites stored, with emails, failed (no emails + an error), emails as stored, and the sites a retry flag could continue. For `npm run status`. */
+  async currentStats(): Promise<ListStats[]> {
+    const rows = await this.prisma.$queryRaw<{ cat: string; list: string; generation: bigint | number; stored: bigint | number; with_emails: bigint | number; failed: bigint | number; emails: bigint | number; budget: bigint | number; capped: bigint | number; limited: bigint | number; last: bigint | number }[]>`
+      SELECT c.name AS cat, l.name AS list, s.generation AS generation, COUNT(*) AS stored,
+        SUM(s.email_count > 0) AS with_emails, SUM(s.email_count = 0 AND s.error IS NOT NULL) AS failed, SUM(s.email_count) AS emails,
+        SUM(COALESCE(s.budget_queued, 0) > 0) AS budget, SUM(COALESCE(s.cap_queued, 0) > 0) AS capped, SUM(COALESCE(s.rate_limited, 0) > 0) AS limited,
+        MAX(s.written_at) AS last
+      FROM site_results s JOIN lists l ON l.id = s.list_id JOIN categories c ON c.id = l.category_id
+      WHERE s.generation = (SELECT MAX(generation) FROM site_results WHERE list_id = s.list_id)
+      GROUP BY s.list_id, s.generation ORDER BY c.name, l.name`;
+    return rows.map((r) => ({
+      cat: r.cat, list: r.list, generation: num(r.generation), stored: num(r.stored), withEmails: num(r.with_emails), failed: num(r.failed), emails: num(r.emails),
+      budgetQueued: num(r.budget), capped: num(r.capped), rateLimited: num(r.limited), lastWritten: num(r.last),
+    }));
+  }
+
+  /** The sites stored in a list's newest generation (just the site column: no emails, no saved crawl state). */
+  async storedSites(cat: string, list: string): Promise<Set<string>> {
+    const listId = await this.lists.find(cat, list);
+    if (listId === undefined) return new Set();
+    const gen = await this.generation(cat, list);
+    if (!gen) return new Set();
+    const rows = await this.prisma.siteResult.findMany({ where: { listId, generation: gen }, select: { site: true } });
+    return new Set(rows.map((r) => r.site));
+  }
+
+  /** How many results were stored since `sinceMs` (epoch ms), in any list: the scrape's current speed. */
+  recentCount(sinceMs: number): Promise<number> {
+    return this.prisma.siteResult.count({ where: { writtenAt: { gte: new Date(sinceMs) } } });
   }
 
   /** The business name and landing URL of every site ever scraped, oldest first: names another company's email by what we know of it. */
