@@ -10,7 +10,8 @@ import { ensureBrowser } from './browser.js';
 import { closeBrowser, DEFAULT_OPTIONS, QUICK_OPTIONS, setHostConcurrency } from './crawler.js';
 import { initFileLogging, installProcessHandlers, log, LOG_DIR, parseLevel, runId, withLogContext } from './logger.js';
 import { setIgnoreRobotDisallow } from './robots.js';
-import { isStopping } from './stop.js';
+import { lastAnswerAt } from './netwatch.js';
+import { discardedCount, isStopping, stopReason } from './stop.js';
 import { categoryOf, compareInputs, fileLayout, findInputs, groupOf, IN_DIR, OUT_DIR, ROOT } from './paths.js';
 import { describeFilter } from './filter.js';
 import { LockedError } from './db/locks.js';
@@ -168,7 +169,14 @@ async function main() {
   if (shared) await Promise.all(scrapeTargets.map(scrapeOne));
   else for (const [i, t] of scrapeTargets.entries()) { if (isStopping()) break; await scrapeOne(t, i); }
   // After Ctrl+C the signal handler finishes the shutdown and exits; no run.end, so the history shows it stopped.
-  if (isStopping()) return STOPPED;
+  // A network outage has no signal handler, so the run shuts itself down here (same: no run.end, lists stay interrupted).
+  if (isStopping()) {
+    if (stopReason() !== 'network') return STOPPED;
+    await shutdown();
+    const n = discardedCount();
+    log.error(`Network is down: no server has answered since ${new Date(lastAnswerAt()).toTimeString().slice(0, 8)} and the connectivity check failed. Stopped; ${n} site(s) in progress were not stored. Re-run the same command when the connection is back: it resumes the interrupted list(s), reusing every page already fetched.`);
+    return NETWORK_DOWN;
+  }
   if (dryRun) {
     for (const line of await staleState(store, findInputs(IN_DIR))) log.info(line);
     log.info('Dry run: nothing was scraped or written');
@@ -183,6 +191,8 @@ async function main() {
 
 /** main()'s answer once Ctrl+C has stopped the run: the signal handler owns the exit (after flushing the database). */
 const STOPPED = -1;
+/** Exit code when the run stopped because the internet went away (EX_TEMPFAIL: try again later). */
+const NETWORK_DOWN = 75;
 
 const shutdown = async () => {
   await db?.close();
@@ -190,7 +200,7 @@ const shutdown = async () => {
 };
 installProcessHandlers(shutdown);
 main().then(
-  (code) => { if (code !== STOPPED && !isStopping()) process.exit(code ?? 0); },
+  (code) => { if (code !== STOPPED && (!isStopping() || code === NETWORK_DOWN)) process.exit(code ?? 0); },
   async (err) => {
     if (isStopping()) return; // the signal handler is already shutting down and exits
     log.fatal({ err }, 'run failed');

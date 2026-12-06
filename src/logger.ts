@@ -149,7 +149,8 @@ export function installProcessHandlers(onShutdown: () => Promise<void>): void {
   process.on('warning', (w) => log.warn({ err: w }, `node warning: ${w.name}: ${w.message}`));
 
   let stopping = false;
-  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]] as const) {
+  // SIGHUP: the terminal was closed or the SSH connection dropped. Stops as cleanly as Ctrl+C instead of dying mid-write.
+  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]] as const) {
     process.on(signal, () => {
       if (stopping) process.exit(code); // second signal: don't wait for cleanup
       stopping = true;

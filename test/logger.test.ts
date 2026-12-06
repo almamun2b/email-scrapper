@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
 import { consoleMessage, retentionDays } from '../src/logger.js';
 
 test('console lines name the site and URL that the hidden fields hold', () => {
@@ -32,4 +34,11 @@ test('LOG_RETENTION_DAYS: empty falls back to 30, 0 keeps the logs forever', () 
   assert.equal(retentionDays(''), 30);
   assert.equal(retentionDays('0'), 0);
   assert.equal(retentionDays('7'), 7);
+});
+
+test('SIGHUP (terminal closed, SSH dropped) shuts down like Ctrl+C and exits 129', () => {
+  const code = `import('./src/logger.ts').then(({ installProcessHandlers }) => { installProcessHandlers(async () => {}); process.kill(process.pid, 'SIGHUP'); setTimeout(() => {}, 10000); })`;
+  const r = spawnSync(process.execPath, ['--import', 'tsx', '-e', code], { cwd: path.resolve(import.meta.dirname, '..'), encoding: 'utf8', timeout: 20_000 });
+  assert.equal(r.status, 129, r.stderr + r.stdout);
+  assert.match(r.stdout + r.stderr, /SIGHUP received, shutting down/);
 });

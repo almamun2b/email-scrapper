@@ -4,6 +4,7 @@ import { Agent, fetch } from 'undici';
 import { untilAborted } from './abort.js';
 import { log } from './logger.js';
 import { guardedLookup, isPublicHost } from './netguard.js';
+import { noteFail, noteOk } from './netwatch.js';
 import { baseHost } from './urls.js';
 
 export const UA =
@@ -227,6 +228,7 @@ async function request(url: string, opts: GetOptions): Promise<HttpResult | null
       },
     });
     notePace(new URL(url).hostname, res.status);
+    noteOk(); // a server answered, so the network is up
     const type = res.headers.get('content-type') ?? '';
     const etag = res.headers.get('etag') ?? undefined;
     const lastModified = res.headers.get('last-modified') ?? undefined;
@@ -273,11 +275,14 @@ async function request(url: string, opts: GetOptions): Promise<HttpResult | null
     if (timeout.aborted) {
       log.debug({ url, timeoutMs: HTTP_TIMEOUT }, 'request timed out');
       opts.onFail?.('timeout');
+      noteFail('timeout', new URL(url).hostname);
       return null;
     }
     const code = String((err as { cause?: { code?: string } })?.cause?.code ?? '');
     log.debug({ url, err, code }, 'network error');
-    opts.onFail?.(failKind(code));
+    const kind = failKind(code);
+    opts.onFail?.(kind);
+    noteFail(kind, new URL(url).hostname);
     return PERMANENT_NET_ERROR.test(code) ? null : new Retry(null);
   }
 }

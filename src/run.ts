@@ -15,7 +15,8 @@ import { undeliverable } from './mx.js';
 import { log, runId, withLogContext } from './logger.js';
 import { assignRows, loadDomainBusiness, recheckSite, uniqueLabel, uniqueRows, type Assigned, type Row } from './output.js';
 import { crossUniqueDir, fileLayout, findOutputs, groupOf, OUT_DIR, ROOT, type FileLayout } from './paths.js';
-import { isStopping, stopSignal } from './stop.js';
+import { ensureOnline, looksOffline } from './netwatch.js';
+import { isStopping, noteDiscarded, stopReason, stopSignal } from './stop.js';
 import { baseHost } from './urls.js';
 
 const HARD_TIMEOUT_EXTRA_MS = 4 * 60_000; // hard safety net on top of scrapeSite's soft budget, which keeps partial results
@@ -341,9 +342,13 @@ export async function processFile(db: Db, file: string, layout: FileLayout, opts
           log.debug('site started');
           const from = resumes.get(site);
           let r = await runSite(site, crawlOpts, from);
+          // Its failed requests may have been an internet outage: confirm the connection before trusting a result with failures in it.
+          if (!isStopping()) await ensureOnline(t0, looksOffline(r));
           if (isStopping()) {
-            // Cut short by Ctrl+C: storing it would mark it finished, so the resume would skip it. Its pages are kept.
-            log.info({ emails: r.emails.length, pages: r.pages }, `${baseHost(new URL(site).hostname)} — stopped by Ctrl+C before it finished; not stored, scraped again when you re-run`);
+            // Cut short by Ctrl+C or a network outage: storing it would mark it finished, so the resume would skip it. Its pages are kept.
+            noteDiscarded();
+            const why = stopReason() === 'network' ? 'the network went down' : 'Ctrl+C';
+            log.info({ emails: r.emails.length, pages: r.pages }, `${baseHost(new URL(site).hostname)} — stopped (${why}) before it finished; not stored, scraped again when you re-run`);
             return;
           }
           const prev = previous.get(site);

@@ -7,6 +7,7 @@ import { untilAborted } from './abort.js';
 import { notePace, UA, withHostSlot } from './http.js';
 import { log } from './logger.js';
 import { isPublicHost } from './netguard.js';
+import { browserFailKind, noteFail, noteOk } from './netwatch.js';
 import { baseHost } from './urls.js';
 
 export interface Fetched {
@@ -160,7 +161,7 @@ export function makeBrowserFetcher(signal?: AbortSignal): { fetcher: Fetcher; cl
       try {
         // The same per-server slot, Crawl-delay and rate-limit backoff as the plain-HTTP requests.
         const resp = await withHostSlot(new URL(url).hostname, signal, () => page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25_000 }));
-        if (resp) notePace(new URL(resp.url()).hostname, resp.status());
+        if (resp) { notePace(new URL(resp.url()).hostname, resp.status()); noteOk(); }
         if (!resp || resp.status() >= 400) return null;
         await page.waitForLoadState('networkidle', { timeout: 6_000 }).catch(() => {});
         // Same-site frames' documents are added after the page's own, so their emails and links count too.
@@ -173,6 +174,8 @@ export function makeBrowserFetcher(signal?: AbortSignal): { fetcher: Fetcher; cl
         return { html: [await page.content(), ...extra].join('\n'), url: page.url() };
       } catch (err) {
         log.debug({ url, err: firstLine(err) }, 'browser page failed');
+        const kind = signal?.aborted ? null : browserFailKind(String((err as Error)?.message ?? err));
+        if (kind) noteFail(kind, new URL(url).hostname);
         return null;
       } finally {
         signal?.removeEventListener('abort', stop);

@@ -21,7 +21,9 @@ import { categoryOf, compareInputs, fileLayout, findInputs, findOutputs, groupOf
 import { previewFile, processFile, queueTurns, staleState, writeUnique } from '../src/run.js';
 import { DEFAULT_OPTIONS } from '../src/crawler.js';
 import { page, startServer } from './helpers/server.js';
-import { requestStop, resetStop } from '../src/stop.js';
+import { discardedCount, isStopping, requestStop, resetStop, stopReason } from '../src/stop.js';
+import { setResolver } from '../src/netguard.js';
+import { resetNetwatch, setNetwatchTiming, setProbe } from '../src/netwatch.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'scraper-test-'));
 const site = (s: string, extra: Partial<SiteResult> = {}): SiteResult => ({
@@ -655,6 +657,96 @@ test('Ctrl+C: the site still crawling is not stored, no CSV or list.end is writt
     assert.equal(s.hits.filter((h) => h === '/fast').length, 1, 'the stored site is not crawled again');
   } finally {
     resetStop();
+    await db.close();
+    await s.close();
+  }
+});
+
+// ---------- network outage: the run stops instead of storing every site as unreachable ----------
+
+test('network outage: the site that hit it is not stored, the list stays interrupted, and the next run finishes it', async () => {
+  const s = await startServer({ '/': page('<a href="mailto:info@ok.co.nz">mail</a>') });
+  const port = new URL(s.url).port;
+  let down = false;
+  setResolver(async (host) => {
+    if (down && host !== 'ok.example.com') throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: 'ENOTFOUND' });
+    return [{ address: '127.0.0.1', family: 4 }];
+  });
+  setProbe(async () => !down); // the connectivity probe fails while the "internet" is down
+  setNetwatchTiming({ retryMs: 10, settleMs: 50 });
+  resetNetwatch();
+  const dir = tmp();
+  const out = path.join(dir, 'results');
+  const input = path.join(dir, 'list.csv');
+  const sites = ['ok', 'd1', 'd2', 'd3'].map((h) => `http://${h}.example.com:${port}/`);
+  fs.writeFileSync(input, `website\n${sites.join('\n')}\n`);
+  const layout = fileLayout('clinics', 'list', out);
+  let db = await Db.open(out);
+  try {
+    // ok.example.com is scraped, then the connection goes: d1.example.com fails with DNS errors only, which looks like the outage itself.
+    const run = processFile(db, input, layout, listOpts, null);
+    while (!s.hits.includes('/')) await new Promise((r) => setTimeout(r, 10));
+    down = true;
+    await run;
+    assert.equal(stopReason(), 'network', 'the run stopped because of the outage');
+    const stored = await db.sites.loadList('clinics', 'list');
+    assert.deepEqual([...stored.keys()], [sites[0]], 'only the site scraped while the network worked is stored');
+    assert.equal(fs.existsSync(layout.outFile), false, 'no CSV');
+    assert.equal((await listEnds(db)).length, 0, 'no list.end');
+    assert.ok(await db.runs.interrupted('clinics', 'list'), 'the list stays interrupted');
+    assert.equal(discardedCount(), 1);
+    await db.close();
+
+    // The connection is back: the same command scrapes only the three sites that were left.
+    down = false;
+    resetStop();
+    resetNetwatch();
+    db = await Db.open(out);
+    await processFile(db, input, layout, listOpts, null);
+    assert.equal((await db.sites.loadList('clinics', 'list')).size, 4);
+    assert.ok(fs.existsSync(layout.outFile));
+    assert.equal(s.hits.filter((h) => h === '/').length, 4, 'ok.example.com was not crawled again');
+    const failed = [...(await db.sites.loadList('clinics', 'list')).values()].filter((r) => r.error);
+    assert.deepEqual(failed, [], 'nothing was stored as unreachable');
+  } finally {
+    setResolver(null);
+    setProbe(null);
+    setNetwatchTiming(null);
+    resetNetwatch();
+    resetStop();
+    await db.close();
+    await s.close();
+  }
+});
+
+test('one dead site while the internet works is stored as unreachable and the run goes on', async () => {
+  const s = await startServer({ '/': page('<a href="mailto:info@ok.co.nz">mail</a>') });
+  const port = new URL(s.url).port;
+  setResolver(async (host) => {
+    if (host.endsWith('dead.example.com')) throw Object.assign(new Error('getaddrinfo ENOTFOUND dead.example.com'), { code: 'ENOTFOUND' });
+    return [{ address: '127.0.0.1', family: 4 }];
+  });
+  setProbe(async () => true);
+  setNetwatchTiming({ retryMs: 10, settleMs: 50 });
+  resetNetwatch();
+  const dir = tmp();
+  const out = path.join(dir, 'results');
+  const input = path.join(dir, 'list.csv');
+  fs.writeFileSync(input, `website\nhttp://dead.example.com:${port}\nhttp://ok.example.com:${port}\n`);
+  const layout = fileLayout('clinics', 'list', out);
+  const db = await Db.open(out);
+  try {
+    await processFile(db, input, layout, listOpts, null);
+    assert.equal(isStopping(), false);
+    const stored = await db.sites.loadList('clinics', 'list');
+    assert.equal(stored.get(`http://dead.example.com:${port}/`)?.error, 'unreachable');
+    assert.equal(stored.get(`http://ok.example.com:${port}/`)?.emails.length, 1);
+    assert.equal((await listEnds(db)).length, 1, 'the list finished');
+  } finally {
+    setResolver(null);
+    setProbe(null);
+    setNetwatchTiming(null);
+    resetNetwatch();
     await db.close();
     await s.close();
   }
