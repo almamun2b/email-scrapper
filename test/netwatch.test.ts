@@ -14,7 +14,7 @@ beforeEach(() => {
   resetNetwatch();
   resetStop();
   probes = 0;
-  setNetwatchTiming({ quietMs: 0, retryMs: 10, settleMs: 80, stallMs: 1_000 });
+  setNetwatchTiming({ quietMs: 0, retryMs: 10, settleMs: 80, stallMs: 1_000, verifyMs: 0 });
   setLoopLag(() => 0);
 });
 afterEach(() => {
@@ -164,6 +164,28 @@ test('a lone dead site is probed only when it looks like the outage itself, and 
   assert.equal(await ensureOnline(since, true), true);
   assert.equal(probes, 1);
   assert.equal(isStopping(), false);
+});
+
+test('after a check found the network working, finished sites do not repeat the probe for a while', async () => {
+  setNetwatchTiming({ quietMs: 0, retryMs: 10, settleMs: 80, stallMs: 1_000, verifyMs: 200 });
+  probeWith([true]);
+  const first = Date.now();
+  await sleep(5);
+  failOn(1, 4);
+  assert.equal(await ensureOnline(first, true), true);
+  assert.equal(probes, 1);
+  await sleep(5);
+  const since = Date.now();
+  await sleep(5);
+  failOn(1, 4); // the next dead domain, no server answered since it started
+  assert.equal(await ensureOnline(since, true), true);
+  assert.equal(probes, 1, 'the passed check is still fresh');
+  await sleep(220);
+  const third = Date.now();
+  await sleep(5);
+  failOn(1, 4);
+  assert.equal(await ensureOnline(third, true), true);
+  assert.equal(probes, 2, 'probed again once the cooldown ended');
 });
 
 test('SCRAPER_NETWORK_CHECK=0 turns it off', async () => {

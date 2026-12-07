@@ -109,6 +109,46 @@ export class RunsRepo {
     return latest && !latest.endedAt ? { run: latest.runId, generation: latest.generation, at: latest.startedAt.getTime(), ...(latest.legacy ? { legacy: true } : {}) } : undefined;
   }
 
+  /**
+   * Forgets the unfinished start `run` made of a list. A --retry-* / --new-only run that is stopped on a list that
+   * was already finished calls this, so the list goes back to being finished instead of "interrupted" (which a
+   * plain scrape would resume). Returns how many starts were removed.
+   */
+  async discardStart(run: string, cat: string, list: string): Promise<number> {
+    if (this.readOnly) throw new Error('the database is open read-only');
+    const listId = await this.lists.find(cat, list);
+    if (listId === undefined) return 0;
+    return (await this.prisma.listRun.deleteMany({ where: { runId: run, listId, endedAt: null } })).count;
+  }
+
+  /**
+   * Lists whose latest start is unfinished although the list had finished before in that same generation: a retry
+   * or --new-only run that was stopped (and perhaps resumed and stopped again by plain runs). `unfinished` counts
+   * the starts after the last finish. A list that never finished (a first scrape cut off) is not here.
+   */
+  async stoppedAfterFinish(): Promise<{ cat: string; list: string; generation: number; finishedAt: number; unfinished: number }[]> {
+    const out: { cat: string; list: string; generation: number; finishedAt: number; unfinished: number }[] = [];
+    for (const o of await this.interruptedLists()) {
+      const listId = await this.lists.find(o.cat, o.list);
+      if (listId === undefined) continue;
+      const fin = await this.prisma.listRun.findFirst({ where: { listId, generation: o.start.generation, endedAt: { not: null } }, orderBy: { id: 'desc' }, select: { id: true, endedAt: true } });
+      if (!fin) continue;
+      const unfinished = await this.prisma.listRun.count({ where: { listId, endedAt: null, id: { gt: fin.id } } });
+      out.push({ cat: o.cat, list: o.list, generation: o.start.generation, finishedAt: fin.endedAt!.getTime(), unfinished });
+    }
+    return out;
+  }
+
+  /** Removes the unfinished starts after the list's last finish in `generation` (see `stoppedAfterFinish`). */
+  async restoreFinished(cat: string, list: string, generation: number): Promise<number> {
+    if (this.readOnly) throw new Error('the database is open read-only');
+    const listId = await this.lists.find(cat, list);
+    if (listId === undefined) return 0;
+    const fin = await this.prisma.listRun.findFirst({ where: { listId, generation, endedAt: { not: null } }, orderBy: { id: 'desc' }, select: { id: true } });
+    if (!fin) return 0;
+    return (await this.prisma.listRun.deleteMany({ where: { listId, endedAt: null, id: { gt: fin.id } } })).count;
+  }
+
   /** The generation of the list's latest start (0 if it never started). */
   async startedGeneration(cat: string, list: string): Promise<number> {
     const listId = await this.lists.find(cat, list);

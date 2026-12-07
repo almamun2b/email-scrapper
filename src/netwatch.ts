@@ -47,8 +47,9 @@ export interface Timing {
   settleMs: number; // how long ensureOnline waits for some other server to answer before probing
   retryMs: number; // pause before the probe's second round (the third waits twice as long)
   stallMs: number; // an event-loop stall this long inside a probe round makes the round inconclusive
+  verifyMs: number; // after a check found the network working, finished sites skip the gate's probe for this long
 }
-const DEFAULT_TIMING: Timing = { suspectFails: 8, suspectHosts: 3, quietMs: 20_000, gateFails: 3, gateHosts: 2, settleMs: 10_000, retryMs: 15_000, stallMs: PROBE_TIMEOUT_MS / 2 };
+const DEFAULT_TIMING: Timing = { suspectFails: 8, suspectHosts: 3, quietMs: 20_000, gateFails: 3, gateHosts: 2, settleMs: 10_000, retryMs: 15_000, stallMs: PROBE_TIMEOUT_MS / 2, verifyMs: 60_000 };
 let timing = DEFAULT_TIMING;
 
 /** Kinds (http.ts FailKind) that say "the network is down" rather than "this server is odd" (refused, TLS, private, redirects). */
@@ -60,6 +61,7 @@ let hostsSinceOk = new Set<string>();
 let probing: Promise<boolean> | null = null;
 let outageSince: number | null = null;
 let outageDetail = '';
+let verifiedAt = 0; // when a check last found the network working
 
 const enabled = () => process.env.SCRAPER_NETWORK_CHECK !== '0';
 
@@ -173,6 +175,7 @@ export function checkOnline(): Promise<boolean> {
         if (answered() || last.ok) {
           log.info(last.ok ? 'network check: the connection works' : 'network check: a server answered while the check ran, the connection works');
           noteOk();
+          verifiedAt = Date.now();
           return true;
         }
         const lag = Math.round(lagMs());
@@ -191,7 +194,7 @@ export function checkOnline(): Promise<boolean> {
         }
         if (failed < MAX_ROUNDS) {
           await sleep(timing.retryMs * 2 ** Math.min(round, 1), undefined, { signal: stopSignal() }).catch(() => {});
-          if (answered()) { log.info('network check: a server answered while the check waited, the connection works'); noteOk(); return true; }
+          if (answered()) { log.info('network check: a server answered while the check waited, the connection works'); noteOk(); verifiedAt = Date.now(); return true; }
           lagStart(); // a fresh round: forget the stall of the last one
         }
       }
@@ -221,13 +224,16 @@ export function looksOffline(r: { emails: unknown[]; error?: string; errorDetail
 
 /**
  * The gate before a finished site is stored: its failed requests may have been the outage itself. Passes at once
- * unless failures piled up and no server has answered since the site started. With failures on several servers it
+ * unless failures piled up and no server has answered since the site started (and no check found the network
+ * working in the last `verifyMs`). With failures on several servers it
  * then waits briefly for any answer and probes if none comes; with one server only, it probes when the site itself
  * `looksDown` (looksOffline). False means the outage is confirmed (the run is stopping) and the site must not be stored.
  */
 export async function ensureOnline(since: number, looksDown = false): Promise<boolean> {
   if (!enabled()) return true;
   if (!(failsSinceOk >= timing.gateFails && lastOkAt <= since)) return !outageConfirmed();
+  // a check passed a moment ago: dead domains finishing one after another would each repeat the same probe
+  if (Date.now() - verifiedAt < timing.verifyMs) return !outageConfirmed();
   if (hostsSinceOk.size >= timing.gateHosts) {
     const until = Date.now() + timing.settleMs;
     while (lastOkAt <= since && !isStopping() && Date.now() < until) await sleep(100).catch(() => {});
@@ -268,4 +274,5 @@ export function resetNetwatch(): void {
   probing = null;
   outageSince = null;
   outageDetail = '';
+  verifiedAt = 0;
 }

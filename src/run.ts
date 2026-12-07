@@ -302,10 +302,12 @@ export async function processFile(db: Db, file: string, layout: FileLayout, opts
     const cutoff = fresh ? startedAt : startedAt - opts.revalidateDays * 86_400_000;
     const retried = retry ? [retry.failed && 'failed', retry.rateLimited && 'rate-limited', retry.budget && 'budget-queued', retry.capped && 'capped'].filter(Boolean) : [];
     let who: ListRef = { cat, list, generation: await db.generation(cat, list), run: runId };
+    let resumedBefore = false;
     const crawlOpts: RunOptions = { ...opts };
     if (!summaryOnly) {
       const begun = await db.beginList({ cat, list, run: runId, mode: retried.length ? `retry ${retried.join(' + ')}` : newOnly ? 'new-only' : 'scrape', sites: sites.length, outputExists, keep: !!retry || newOnly });
       who = begun;
+      resumedBefore = begun.resumed;
       if (begun.resumed) log.info({ generation: begun.generation }, `${layout.id}: resuming an interrupted scrape from its stored results`);
       if (begun.fresh) log.info({ generation: begun.generation }, `${layout.id}: scraping again; the earlier results stay in the database as generation ${begun.generation - 1}`);
       // Every page fetched is kept, here and in later runs, whatever the category: a page is not requested twice.
@@ -373,8 +375,13 @@ export async function processFile(db: Db, file: string, layout: FileLayout, opts
     turn?.open();
     await Promise.all(queued);
 
-    // A stopped run writes no CSV and no list.end: the list stays interrupted and the next run resumes it.
-    if (isStopping() && !summaryOnly) return;
+    // A stopped run writes no CSV and no list.end: the list stays interrupted and the next run resumes it. A retry or
+    // --new-only run on a list that had finished is the exception: that list goes back to finished (the sites it did
+    // store stay, and re-running the same retry does the rest), so a plain scrape never mistakes it for unfinished.
+    if (isStopping() && !summaryOnly) {
+      if ((retry || newOnly) && !resumedBefore) await db.runs.discardStart(runId, cat, list);
+      return;
+    }
 
     // Outputs use the current rules even for stored rows; the database keeps what was scraped.
     const { checked, mxDropped } = await checkedResults(done, !!opts.checkMx);
