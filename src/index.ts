@@ -10,7 +10,7 @@ import { ensureBrowser } from './browser.js';
 import { closeBrowser, DEFAULT_OPTIONS, QUICK_OPTIONS, setHostConcurrency } from './crawler.js';
 import { initFileLogging, installProcessHandlers, log, LOG_DIR, parseLevel, runId, withLogContext } from './logger.js';
 import { setIgnoreRobotDisallow } from './robots.js';
-import { lastAnswerAt } from './netwatch.js';
+import { lastAnswerAt, outageReason } from './netwatch.js';
 import { discardedCount, isStopping, stopReason } from './stop.js';
 import { categoryOf, compareInputs, fileLayout, findInputs, groupOf, IN_DIR, OUT_DIR, ROOT } from './paths.js';
 import { describeFilter } from './filter.js';
@@ -174,7 +174,7 @@ async function main() {
     if (stopReason() !== 'network') return STOPPED;
     await shutdown();
     const n = discardedCount();
-    log.error(`Network is down: no server has answered since ${new Date(lastAnswerAt()).toTimeString().slice(0, 8)} and the connectivity check failed. Stopped; ${n} site(s) in progress were not stored. Re-run the same command when the connection is back: it resumes the interrupted list(s), reusing every page already fetched.`);
+    log.error(`Network is down: no server has answered since ${new Date(lastAnswerAt()).toTimeString().slice(0, 8)} and the connectivity check failed (${outageReason()}). Stopped; ${n} site(s) in progress were not stored. Re-run the same command when the connection is back: it resumes the interrupted list(s), reusing every page already fetched.`);
     return NETWORK_DOWN;
   }
   if (dryRun) {

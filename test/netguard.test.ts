@@ -4,7 +4,8 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { decode, httpGet, retryAfterMs } from '../src/http.js';
 import type { LookupOptions } from 'node:dns';
-import { guardedLookup, isPublicAddress, isPublicHost, setResolver } from '../src/netguard.js';
+import { caresResolver, guardedLookup, isPublicAddress, isPublicHost, setResolver } from '../src/netguard.js';
+import { failKind } from '../src/http.js';
 
 // No SCRAPER_ALLOW_PRIVATE here: this file checks the guard itself.
 delete process.env.SCRAPER_ALLOW_PRIVATE;
@@ -108,4 +109,35 @@ test('a 429 with Retry-After: 1 is retried after about a second', async () => {
     srv.close();
     delete process.env.SCRAPER_ALLOW_PRIVATE;
   }
+});
+
+const cares = (v4: string[] | string, v6: string[] | string) => ({
+  resolve4: async () => { if (typeof v4 === 'string') throw Object.assign(new Error(v4), { code: v4 }); return v4; },
+  resolve6: async () => { if (typeof v6 === 'string') throw Object.assign(new Error(v6), { code: v6 }); return v6; },
+});
+const codeOf = (p: Promise<unknown>) => p.then(() => 'resolved', (e: NodeJS.ErrnoException) => e.code);
+
+test('the c-ares resolver lists IPv4 first, and one family without records is fine', async () => {
+  const fallback = async () => { throw new Error('the thread-pool lookup must not be used'); };
+  assert.deepEqual(await caresResolver(cares(['1.2.3.4'], ['2606:4700::1']), fallback)('a.test'), [{ address: '1.2.3.4', family: 4 }, { address: '2606:4700::1', family: 6 }]);
+  assert.deepEqual(await caresResolver(cares(['1.2.3.4'], 'ENODATA'), fallback)('a.test'), [{ address: '1.2.3.4', family: 4 }]);
+  assert.deepEqual(await caresResolver(cares('ENODATA', ['2606:4700::1']), fallback)('a.test'), [{ address: '2606:4700::1', family: 6 }]);
+  assert.deepEqual(await caresResolver(cares(['1.2.3.4'], 'ETIMEOUT'), fallback)('a.test'), [{ address: '1.2.3.4', family: 4 }], 'a failed family does not hide the other');
+});
+
+test('c-ares failures get the codes dns.lookup gave, so http.ts classifies them as before', async () => {
+  const fallback = async () => { throw new Error('unused'); };
+  assert.equal(await codeOf(caresResolver(cares('ENOTFOUND', 'ENODATA'), fallback)('gone.test')), 'ENOTFOUND');
+  assert.equal(await codeOf(caresResolver(cares('ENODATA', 'ENODATA'), fallback)('gone.test')), 'ENOTFOUND');
+  assert.equal(await codeOf(caresResolver(cares('ETIMEOUT', 'ETIMEOUT'), fallback)('slow.test')), 'EAI_AGAIN');
+  assert.equal(await codeOf(caresResolver(cares('ESERVFAIL', 'ENODATA'), fallback)('lame.test')), 'EAI_AGAIN', 'a SERVFAIL on one family is not "no such host"');
+  assert.equal(failKind('ENOTFOUND'), 'dns');
+  assert.equal(failKind('EAI_AGAIN'), 'dns', 'never "timeout", which c-ares\' ETIMEOUT would be');
+});
+
+test('when c-ares cannot reach any DNS server, the system lookup is used', async () => {
+  const asked: string[] = [];
+  const fallback = async (host: string) => { asked.push(host); return [{ address: '93.184.216.34', family: 4 }]; };
+  assert.deepEqual(await caresResolver(cares('ECONNREFUSED', 'ECONNREFUSED'), fallback)('x.test'), [{ address: '93.184.216.34', family: 4 }]);
+  assert.deepEqual(asked, ['x.test']);
 });

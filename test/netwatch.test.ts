@@ -1,10 +1,10 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { browserFailKind, checkOnline, ensureOnline, looksOffline, noteFail, noteOk, resetNetwatch, setNetwatchTiming, setProbe } from '../src/netwatch.js';
+import { browserFailKind, checkOnline, ensureOnline, looksOffline, noteFail, noteOk, outageReason, resetNetwatch, setLoopLag, setNetwatchTiming, setProbe, type ProbeResult } from '../src/netwatch.js';
 import { isStopping, resetStop, stopReason } from '../src/stop.js';
 
 let probes = 0;
-const probeWith = (answers: boolean[]) => setProbe(async () => answers[Math.min(probes++, answers.length - 1)]);
+const probeWith = (answers: (boolean | ProbeResult)[]) => setProbe(async () => answers[Math.min(probes++, answers.length - 1)]);
 const failOn = (hosts: number, each = 1, kind = 'dns') => {
   for (let h = 0; h < hosts; h++) for (let i = 0; i < each; i++) noteFail(kind, `h${h}.example.com`);
 };
@@ -14,10 +14,12 @@ beforeEach(() => {
   resetNetwatch();
   resetStop();
   probes = 0;
-  setNetwatchTiming({ quietMs: 0, retryMs: 10, settleMs: 80 });
+  setNetwatchTiming({ quietMs: 0, retryMs: 10, settleMs: 80, stallMs: 1_000 });
+  setLoopLag(() => 0);
 });
 afterEach(() => {
   setProbe(null);
+  setLoopLag(null);
   setNetwatchTiming(null);
   resetNetwatch();
   resetStop();
@@ -61,11 +63,11 @@ test('an answer from any server resets the failures', async () => {
   assert.equal(probes, 0, 'never reached 8 since the last answer');
 });
 
-test('two probe rounds with no answer confirm the outage and stop the run', async () => {
+test('three probe rounds with no answer confirm the outage and stop the run', async () => {
   probeWith([false]);
   failOn(4, 2);
   assert.equal(await checkOnline(), false);
-  assert.equal(probes, 2);
+  assert.equal(probes, 3);
   assert.equal(isStopping(), true);
   assert.equal(stopReason(), 'network');
   assert.equal(await ensureOnline(Date.now() + 1_000), false, 'results stay unstored once the outage is confirmed');
@@ -77,6 +79,58 @@ test('the probe answering in the second round is not an outage', async () => {
   assert.equal(await checkOnline(), true);
   assert.equal(probes, 2);
   assert.equal(isStopping(), false);
+});
+
+test('the probe answering in the third round is still not an outage', async () => {
+  probeWith([false, false, true]);
+  failOn(4, 2);
+  assert.equal(await checkOnline(), true);
+  assert.equal(probes, 3);
+  assert.equal(isStopping(), false);
+});
+
+test('a crawl request answered while the check runs proves the network works, whatever the probe says', async () => {
+  setProbe(async () => { await sleep(20); return false; }); // a slow probe that fails, e.g. its DNS queued behind the crawl's
+  failOn(4, 2);
+  setTimeout(noteOk, 5); // a crawl request gets its answer meanwhile
+  assert.equal(await checkOnline(), true);
+  assert.equal(isStopping(), false);
+});
+
+test('a round during which the event loop stalled is inconclusive, not an outage', async () => {
+  probeWith([false]);
+  setLoopLag(() => 5_000);
+  failOn(4, 2);
+  assert.equal(await checkOnline(), true, 'three inconclusive rounds: carry on instead of guessing');
+  assert.equal(probes, 3);
+  assert.equal(isStopping(), false);
+  failOn(2, 1); // the count restarted: nothing suspicious
+  await sleep(20);
+  assert.equal(probes, 3);
+});
+
+test('a stall in only some rounds delays the verdict: real failures still confirm the outage', async () => {
+  probeWith([false]);
+  const lags = [5_000, 0, 0, 0];
+  setLoopLag(() => lags.shift() ?? 0);
+  failOn(4, 2);
+  assert.equal(await checkOnline(), false);
+  assert.equal(probes, 4, 'one inconclusive round plus three conclusive failures');
+  assert.equal(stopReason(), 'network');
+});
+
+test('the outage message says whether the connection or DNS is down', async () => {
+  probeWith([{ ok: false, reason: 'dns', errors: { dns: 'ESERVFAIL' } }]);
+  failOn(4, 2);
+  assert.equal(await checkOnline(), false);
+  assert.match(outageReason(), /DNS is not answering/);
+  resetNetwatch();
+  resetStop();
+  probes = 0;
+  probeWith([{ ok: false, reason: 'connection' }]);
+  failOn(4, 2);
+  assert.equal(await checkOnline(), false);
+  assert.match(outageReason(), /no probe endpoint answered/);
 });
 
 test('ensureOnline lets a site through when nothing failed, or another server answered while it waited', async () => {

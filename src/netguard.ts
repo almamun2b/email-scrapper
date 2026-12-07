@@ -1,4 +1,4 @@
-import dns from 'node:dns/promises';
+import dns, { Resolver } from 'node:dns/promises';
 import type { LookupAddress, LookupOptions } from 'node:dns';
 import net from 'node:net';
 
@@ -28,8 +28,49 @@ export function isPublicAddress(ip: string): boolean {
   return !blocked.check(ip, family === 4 ? 'ipv4' : 'ipv6');
 }
 
-type Resolver = (host: string) => Promise<LookupAddress[]>;
-const systemResolver: Resolver = (host) => dns.lookup(host, { all: true });
+type HostResolver = (host: string) => Promise<LookupAddress[]>;
+
+/** The two c-ares calls the system resolver needs (a fake in the tests). */
+export interface CaresLike {
+  resolve4(host: string): Promise<string[]>;
+  resolve6(host: string): Promise<string[]>;
+}
+
+const codeOf = (err: unknown): string => String((err as { code?: string } | null)?.code ?? '');
+const errorWith = (code: string, host: string): NodeJS.ErrnoException => Object.assign(new Error(`getaddrinfo ${code} ${host}`), { code });
+
+/**
+ * Resolves with c-ares (dns.Resolver) instead of dns.lookup. dns.lookup is getaddrinfo on the libuv thread pool
+ * (16 threads): a hundred sites starting at once, many of them dead domains whose DNS takes 3-13 s to fail, fill
+ * the pool, so every other lookup (live sites, the connectivity probe) waits behind them and the run mistakes its
+ * own DNS queue for an outage. c-ares is asynchronous UDP and uses no pool thread.
+ *
+ * Failures are given the codes dns.lookup used, because http.ts reads them: "no such host" is ENOTFOUND (permanent),
+ * every other trouble (timeout, SERVFAIL, REFUSED) is EAI_AGAIN (a DNS failure, retried). When c-ares itself can't
+ * reach any DNS server (ECONNREFUSED) the host goes to dns.lookup, which reads the system's own configuration.
+ */
+export function caresResolver(r: CaresLike, fallback: HostResolver = (host) => dns.lookup(host, { all: true })): HostResolver {
+  return async (host) => {
+    const [v4, v6] = await Promise.allSettled([r.resolve4(host), r.resolve6(host)]);
+    const addrs: LookupAddress[] = [
+      ...(v4.status === 'fulfilled' ? v4.value.map((address) => ({ address, family: 4 })) : []),
+      ...(v6.status === 'fulfilled' ? v6.value.map((address) => ({ address, family: 6 })) : []),
+    ];
+    if (addrs.length) return addrs;
+    const codes = [v4, v6].flatMap((x) => (x.status === 'rejected' ? [codeOf(x.reason)] : []));
+    if (codes.includes('ECONNREFUSED')) return fallback(host);
+    if (codes.every((c) => c === 'ENOTFOUND' || c === 'ENODATA')) throw errorWith('ENOTFOUND', host);
+    throw errorWith('EAI_AGAIN', host);
+  };
+}
+
+let cares: Resolver | null = null;
+const systemResolver: HostResolver = (host) => {
+  // c-ares ignores /etc/hosts, which is where "localhost" lives
+  if (host === 'localhost' || host.endsWith('.localhost')) return dns.lookup(host, { all: true });
+  cares ??= new Resolver({ timeout: 2_500, tries: 2 });
+  return caresResolver(cares)(host);
+};
 let resolver = systemResolver;
 
 // Addresses per host, so each host is resolved once per few minutes instead of on every connection.
@@ -46,8 +87,13 @@ function resolve(host: string): Promise<LookupAddress[]> {
   return p;
 }
 
+/** One lookup straight through the resolver, never the cache (the connectivity check must see DNS as it is now). */
+export function resolveFresh(host: string): Promise<LookupAddress[]> {
+  return resolver(host);
+}
+
 /** Tests only: replaces the DNS resolver (null restores the system one) and forgets cached addresses. */
-export function setResolver(r: Resolver | null): void {
+export function setResolver(r: HostResolver | null): void {
   resolver = r ?? systemResolver;
   addrCache.clear();
 }
